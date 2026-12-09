@@ -1,0 +1,193 @@
+import {
+  Crosshair,
+  Layers,
+  MapPin,
+  Pentagon,
+  SquareDashed,
+  Trees,
+  X,
+} from 'lucide-react'
+import {
+  formatAreaHectares,
+  formatAreaSqKm,
+  formatCentroidCoordinates,
+} from '../../utils/geoUtils'
+import GeoJSONViewer from './GeoJSONViewer'
+
+export default function ForestInfoPanel({
+  polygons,
+  selectedPolygon,
+  isEditing,
+  isMobileOpen,
+  onCloseMobile,
+  onSelectPolygon,
+  onStartDrawing,
+}) {
+  return (
+    <aside
+      aria-label="Selected forest area details"
+      className={`flex flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm xl:static xl:flex xl:w-84 xl:shrink-0 ${
+        isMobileOpen
+          ? 'fixed right-4 bottom-4 left-4 z-30 max-h-[75vh] overflow-y-auto shadow-xl sm:left-auto sm:w-96 xl:max-h-none xl:shadow-sm'
+          : 'hidden xl:flex'
+      }`}
+    >
+      <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-lime-100 text-[#15612B]">
+            <MapPin className="h-4 w-4" aria-hidden="true" />
+          </div>
+          <h2 className="text-base font-bold tracking-tight text-slate-900">
+            Selected Forest Area
+          </h2>
+        </div>
+
+        <button
+          type="button"
+          onClick={onCloseMobile}
+          aria-label="Close forest area details"
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 xl:hidden"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {polygons.length > 1 && (
+        <div className="mt-3.5">
+          <p className="mb-1.5 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+            Defined Boundaries ({polygons.length})
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {polygons.map((item) => {
+              const active = selectedPolygon?.drawId === item.drawId
+              return (
+                <button
+                  key={item.drawId}
+                  type="button"
+                  onClick={() => onSelectPolygon(item.drawId)}
+                  className={`rounded-lg border px-2 py-1 text-xs font-mono font-medium transition ${
+                    active
+                      ? 'border-emerald-300 bg-[#EAF7EC] text-[#15612B]'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {item.id}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {selectedPolygon ? (
+        <div className="mt-4 flex flex-1 flex-col">
+          <div className="flex items-center justify-between gap-2 py-1">
+            <span className="text-xs font-medium text-slate-500">Polygon ID</span>
+            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-mono font-semibold text-slate-800">
+              {selectedPolygon.id}
+            </span>
+          </div>
+
+          <div className="mt-2 flex items-center justify-between gap-2 py-1">
+            <span className="text-xs font-medium text-slate-500">Boundary Status</span>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                isEditing
+                  ? 'border-emerald-200 bg-[#EAF7EC] text-[#15612B]'
+                  : 'border-amber-200/80 bg-amber-50 text-amber-800'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  isEditing ? 'bg-emerald-500' : 'bg-amber-400'
+                }`}
+                aria-hidden="true"
+              />
+              {isEditing ? 'Editing vertices' : selectedPolygon.status}
+            </span>
+          </div>
+
+          <div className="mt-3 divide-y divide-slate-100 border-t border-slate-100">
+            <div className="flex items-center gap-3.5 py-3.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-50 text-slate-600 ring-1 ring-slate-200/70">
+                <SquareDashed className="h-4.5 w-4.5" aria-hidden="true" />
+              </div>
+              <div>
+                <p className="text-xs font-medium text-slate-500">Area (Hectares)</p>
+                <p className="mt-0.5 text-lg font-bold tracking-tight text-[#15612B] tabular-nums">
+                  {formatAreaHectares(selectedPolygon.metrics.areaHectares)}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3.5 py-3.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-50 text-slate-600 ring-1 ring-slate-200/70">
+                <Layers className="h-4.5 w-4.5" aria-hidden="true" />
+              </div>
+              <div>
+                <p className="text-xs font-medium text-slate-500">
+                  Area (Square Kilometres)
+                </p>
+                <p className="mt-0.5 text-lg font-bold tracking-tight text-[#15612B] tabular-nums">
+                  {formatAreaSqKm(selectedPolygon.metrics.areaSqKm)}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3.5 py-3.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-50 text-slate-600 ring-1 ring-slate-200/70">
+                <Pentagon className="h-4.5 w-4.5" aria-hidden="true" />
+              </div>
+              <div>
+                <p className="text-xs font-medium text-slate-500">Number of Vertices</p>
+                <p className="mt-0.5 text-base font-bold text-slate-900 tabular-nums">
+                  {selectedPolygon.metrics.vertexCount}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3.5 py-3.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-50 text-slate-600 ring-1 ring-slate-200/70">
+                <Crosshair className="h-4.5 w-4.5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-500">
+                  Centroid (Lat, Lon)
+                </p>
+                <p className="mt-0.5 text-sm font-bold text-slate-900 tabular-nums">
+                  {formatCentroidCoordinates(selectedPolygon.metrics.centroid)}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <GeoJSONViewer feature={selectedPolygon.feature} />
+        </div>
+      ) : (
+        <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EAF7EC] text-[#15612B]">
+            <Trees className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h3 className="mt-4 text-sm font-semibold text-slate-900">
+            No Forest Boundary Selected
+          </h3>
+          <p className="mt-1.5 max-w-[230px] text-xs leading-relaxed text-slate-500">
+            Navigate to a forest region and draw a polygon boundary to calculate geodesic
+            area and inspect GeoJSON geometry.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              onCloseMobile?.()
+              onStartDrawing?.()
+            }}
+            className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-[#15612B] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#114e22]"
+          >
+            <Pentagon className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Start Drawing</span>
+          </button>
+        </div>
+      )}
+    </aside>
+  )
+}

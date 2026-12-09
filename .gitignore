@@ -1,0 +1,23 @@
+# Environment files (never commit real secrets)
+.env
+.env.*
+!.env.example
+!frontend/.env.example
+!backend/.env.example
+
+# OS & Editor artifacts
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Logs
+*.log
+
+# Dependencies & Build outputs
+node_modules/
+dist/
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
