@@ -1,8 +1,7 @@
-import { BarChart2, FileText, Home, Leaf, Map, Settings, X } from 'lucide-react'
+import { BarChart2, FileText, Leaf, Map, Settings, X } from 'lucide-react'
 
 const NAV_ITEMS = [
-  { id: 'dashboard', label: 'Dashboard', icon: Home, implemented: false },
-  { id: 'forest-areas', label: 'Forest Areas', icon: Map, implemented: true },
+  { id: 'live-map', label: 'Live Map', icon: Map, implemented: true },
   { id: 'analysis', label: 'Analysis', icon: BarChart2, implemented: false },
   { id: 'reports', label: 'Reports', icon: FileText, implemented: false },
   { id: 'settings', label: 'Settings', icon: Settings, implemented: false },
@@ -67,7 +66,7 @@ export default function Sidebar({ isOpen, onClose }) {
                 return (
                   <a
                     key={item.id}
-                    href="#forest-areas"
+                    href="#live-map"
                     aria-current="page"
                     onClick={(e) => {
                       e.preventDefault()
