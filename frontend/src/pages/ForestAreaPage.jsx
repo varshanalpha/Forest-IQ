@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
+import DeleteEditingPolygonModal from '../components/forest/DeleteEditingPolygonModal'
 import ForestInfoPanel from '../components/forest/ForestInfoPanel'
 import ForestRegistrationModal from '../components/forest/ForestRegistrationModal'
 import Header from '../components/layout/Header'
 import Sidebar from '../components/layout/Sidebar'
 import ForestMap from '../components/map/ForestMap'
+import { FOREST_EDIT_STATES } from '../constants/mapConfig'
 import { useForestMap } from '../hooks/useForestMap'
 import {
   useForestRegistration,
@@ -43,7 +45,10 @@ export default function ForestAreaPage() {
   const [isInfoPanelOpen, setIsInfoPanelOpen] = useState(false)
 
   const [selectedSavedId, setSelectedSavedId] = useState(null)
+  const [editState, setEditState] = useState(FOREST_EDIT_STATES.VIEW_MODE)
   const [editingSavedForest, setEditingSavedForest] = useState(null)
+  const [isDeleteEditPolygonModalOpen, setIsDeleteEditPolygonModalOpen] =
+    useState(false)
   const [editSaveError, setEditSaveError] = useState(null)
   const [updateSuccessMessage, setUpdateSuccessMessage] = useState(null)
 
@@ -80,6 +85,8 @@ export default function ForestAreaPage() {
     if (savedRecord?.id) {
       setSelectedSavedId(savedRecord.id)
       setEditingSavedForest(null)
+      setEditState(FOREST_EDIT_STATES.VIEW_MODE)
+      setIsDeleteEditPolygonModalOpen(false)
       setEditSaveError(null)
     }
   }, [])
@@ -113,6 +120,21 @@ export default function ForestAreaPage() {
     []
   )
 
+  const handleReplacementCreatedProxy = useCallback(
+    (forestId, feature, metrics) => {
+      editingCallbacksRef.current.onReplacementCreated?.(forestId, feature, metrics)
+    },
+    []
+  )
+
+  const handleReplacementDrawInvalidProxy = useCallback((forestId, errorMsg) => {
+    editingCallbacksRef.current.onReplacementDrawInvalid?.(forestId, errorMsg)
+  }, [])
+
+  const handleReplacementDrawExitedProxy = useCallback(() => {
+    editingCallbacksRef.current.onReplacementDrawExited?.()
+  }, [])
+
   const handleDraftSelectedProxy = useCallback((drawId) => {
     editingCallbacksRef.current.onDraftSelected?.(drawId)
   }, [])
@@ -135,12 +157,18 @@ export default function ForestAreaPage() {
     clearSelection: clearDraftSelection,
     markPolygonRegistered,
     beginSavedForestEdit,
+    removeSavedEditPolygon,
+    startReplacementPolygonDraw,
+    exitReplacementPolygonDraw,
     endSavedForestEdit,
     dismissError: dismissDrawError,
   } = usePolygonDrawing({
     mapRef,
     isMapReady,
     onEditingSavedUpdated: handleEditingSavedUpdatedProxy,
+    onReplacementCreated: handleReplacementCreatedProxy,
+    onReplacementDrawInvalid: handleReplacementDrawInvalidProxy,
+    onReplacementDrawExited: handleReplacementDrawExitedProxy,
     onDraftSelected: handleDraftSelectedProxy,
   })
 
@@ -161,8 +189,42 @@ export default function ForestAreaPage() {
         })
         setEditSaveError(null)
       },
+      onReplacementCreated: (forestId, feature, metrics) => {
+        setEditingSavedForest((prev) => {
+          if (!prev || prev.forestId !== forestId) return prev
+          return {
+            ...prev,
+            feature,
+            metrics,
+            isReplacement: true,
+          }
+        })
+        setEditState(FOREST_EDIT_STATES.EDITING_REPLACEMENT)
+        setEditSaveError(null)
+      },
+      onReplacementDrawInvalid: (forestId, errorMsg) => {
+        setEditingSavedForest((prev) => {
+          if (!prev || prev.forestId !== forestId) return prev
+          return {
+            ...prev,
+            feature: null,
+            metrics: null,
+          }
+        })
+        setEditState(FOREST_EDIT_STATES.POLYGON_REMOVED)
+        setEditSaveError(errorMsg)
+      },
+      onReplacementDrawExited: () => {
+        setEditState((prev) =>
+          prev === FOREST_EDIT_STATES.DRAWING_REPLACEMENT
+            ? FOREST_EDIT_STATES.POLYGON_REMOVED
+            : prev
+        )
+      },
       onDraftSelected: () => {
         setSelectedSavedId(null)
+        setEditingSavedForest(null)
+        setEditState(FOREST_EDIT_STATES.VIEW_MODE)
         setUpdateSuccessMessage(null)
       },
     }
@@ -174,7 +236,6 @@ export default function ForestAreaPage() {
     return () => window.clearTimeout(timer)
   }, [updateSuccessMessage])
 
-  // Derive active persisted record; clears cleanly if record was deleted externally
   const selectedRegisteredRecord = useMemo(
     () => registeredForests.find((item) => item.id === selectedSavedId) || null,
     [registeredForests, selectedSavedId]
@@ -186,9 +247,15 @@ export default function ForestAreaPage() {
     return editingSavedForest
   }, [editingSavedForest, selectedRegisteredRecord])
 
+  const activeEditState = activeEditingDraft
+    ? editState
+    : FOREST_EDIT_STATES.VIEW_MODE
+
   const isEditingSaved = Boolean(activeEditingDraft)
   const isSavingEdit = Boolean(
-    activeEditingDraft && updatingIds.has(activeEditingDraft.forestId)
+    activeEditingDraft &&
+      (editState === FOREST_EDIT_STATES.SAVING ||
+        updatingIds.has(activeEditingDraft.forestId))
   )
 
   const displayedPolygon = useMemo(() => {
@@ -226,6 +293,8 @@ export default function ForestAreaPage() {
       endSavedForestEdit()
       clearDraftSelection()
       setEditingSavedForest(null)
+      setEditState(FOREST_EDIT_STATES.VIEW_MODE)
+      setIsDeleteEditPolygonModalOpen(false)
       setEditSaveError(null)
       setUpdateSuccessMessage(null)
       setSelectedSavedId(target.id)
@@ -253,6 +322,7 @@ export default function ForestAreaPage() {
       if (!savedId || activeEditingDraft) return
       clearDraftSelection()
       setSelectedSavedId(savedId)
+      setEditState(FOREST_EDIT_STATES.VIEW_MODE)
       setUpdateSuccessMessage(null)
     },
     [activeEditingDraft, clearDraftSelection]
@@ -266,6 +336,8 @@ export default function ForestAreaPage() {
 
     setEditSaveError(null)
     setUpdateSuccessMessage(null)
+    setIsDeleteEditPolygonModalOpen(false)
+    setEditState(FOREST_EDIT_STATES.EDITING_EXISTING_POLYGON)
     setEditingSavedForest({
       forestId: selectedRegisteredRecord.id,
       originalRecord: selectedRegisteredRecord,
@@ -274,6 +346,7 @@ export default function ForestAreaPage() {
       fieldErrors: { name: null },
       feature: initialDraft.feature,
       metrics: initialDraft.metrics,
+      isReplacement: false,
     })
   }, [beginSavedForestEdit, selectedRegisteredRecord])
 
@@ -292,15 +365,71 @@ export default function ForestAreaPage() {
     })
   }, [])
 
+  const handleRequestDeleteEditPolygon = useCallback(() => {
+    if (!activeEditingDraft?.feature || isSavingEditRef.current) return
+    setIsDeleteEditPolygonModalOpen(true)
+  }, [activeEditingDraft])
+
+  const handleCancelDeleteEditPolygonModal = useCallback(() => {
+    setIsDeleteEditPolygonModalOpen(false)
+  }, [])
+
+  const handleConfirmDeleteEditPolygon = useCallback(() => {
+    if (!activeEditingDraft || isSavingEditRef.current) return
+
+    removeSavedEditPolygon(activeEditingDraft.forestId)
+    setIsDeleteEditPolygonModalOpen(false)
+    setEditSaveError(null)
+    setEditingSavedForest((prev) =>
+      prev
+        ? {
+            ...prev,
+            feature: null,
+            metrics: null,
+          }
+        : prev
+    )
+    setEditState(FOREST_EDIT_STATES.POLYGON_REMOVED)
+  }, [activeEditingDraft, removeSavedEditPolygon])
+
+  const handleStartReplacementDraw = useCallback(() => {
+    if (!activeEditingDraft || isSavingEditRef.current) return
+    const started = startReplacementPolygonDraw(activeEditingDraft.forestId)
+    if (started) {
+      setEditSaveError(null)
+      setEditState(FOREST_EDIT_STATES.DRAWING_REPLACEMENT)
+    }
+  }, [activeEditingDraft, startReplacementPolygonDraw])
+
+  const handleExitReplacementDraw = useCallback(() => {
+    if (!activeEditingDraft || isSavingEditRef.current) return
+    exitReplacementPolygonDraw()
+    setEditState(FOREST_EDIT_STATES.POLYGON_REMOVED)
+  }, [activeEditingDraft, exitReplacementPolygonDraw])
+
   const handleCancelEdit = useCallback(() => {
     if (isSavingEditRef.current) return
+    setEditState(FOREST_EDIT_STATES.CANCELLED)
+    setIsDeleteEditPolygonModalOpen(false)
     endSavedForestEdit(activeEditingDraft?.forestId)
     setEditingSavedForest(null)
     setEditSaveError(null)
+    setEditState(FOREST_EDIT_STATES.VIEW_MODE)
   }, [activeEditingDraft?.forestId, endSavedForestEdit])
 
   const handleSaveEdit = useCallback(async () => {
     if (!activeEditingDraft || isSavingEditRef.current) return
+
+    if (
+      !activeEditingDraft.feature ||
+      editState === FOREST_EDIT_STATES.POLYGON_REMOVED ||
+      editState === FOREST_EDIT_STATES.DRAWING_REPLACEMENT
+    ) {
+      setEditSaveError(
+        'A valid replacement polygon boundary is required before saving changes.'
+      )
+      return
+    }
 
     const nameError = validateForestName(activeEditingDraft.name)
     if (nameError) {
@@ -318,7 +447,12 @@ export default function ForestAreaPage() {
       return
     }
 
+    const fallbackEditState = activeEditingDraft.isReplacement
+      ? FOREST_EDIT_STATES.EDITING_REPLACEMENT
+      : FOREST_EDIT_STATES.EDITING_EXISTING_POLYGON
+
     isSavingEditRef.current = true
+    setEditState(FOREST_EDIT_STATES.SAVING)
     setEditSaveError(null)
 
     try {
@@ -331,27 +465,32 @@ export default function ForestAreaPage() {
         }
       )
 
+      setEditState(FOREST_EDIT_STATES.SAVE_SUCCESS)
       endSavedForestEdit(activeEditingDraft.forestId)
       setEditingSavedForest(null)
+      setIsDeleteEditPolygonModalOpen(false)
       setSelectedSavedId(updatedRecord.id)
       setUpdateSuccessMessage(
         `Forest area "${updatedRecord.name}" updated successfully.`
       )
+      setEditState(FOREST_EDIT_STATES.VIEW_MODE)
     } catch (err) {
+      setEditState(fallbackEditState)
       setEditSaveError(
         err?.response?.data?.detail ||
-          err?.message ||
-          'Unable to save updated forest boundary. Please try again.'
+        err?.message ||
+        'Unable to save updated forest boundary. Please try again.'
       )
     } finally {
       isSavingEditRef.current = false
     }
-  }, [activeEditingDraft, endSavedForestEdit, updateRegisteredForest])
+  }, [activeEditingDraft, editState, endSavedForestEdit, updateRegisteredForest])
 
   const handleClearSelection = useCallback(() => {
     if (activeEditingDraft) return
     if (selectedSavedId) {
       setSelectedSavedId(null)
+      setEditState(FOREST_EDIT_STATES.VIEW_MODE)
       setUpdateSuccessMessage(null)
       return
     }
@@ -410,6 +549,7 @@ export default function ForestAreaPage() {
               drawMode={drawMode}
               isDrawing={isDrawing}
               isEditing={isEditingDraft}
+              editState={activeEditState}
               savedForests={registeredForests}
               selectedSavedId={selectedSavedId}
               editingSavedForest={activeEditingDraft}
@@ -425,6 +565,9 @@ export default function ForestAreaPage() {
               onClearAll={clearAll}
               onExitDrawingMode={exitDrawingMode}
               onToggleDrawingMode={toggleDrawingMode}
+              onRequestDeleteEditPolygon={handleRequestDeleteEditPolygon}
+              onStartReplacementDraw={handleStartReplacementDraw}
+              onExitReplacementDraw={handleExitReplacementDraw}
               onSaveSavedEdit={handleSaveEdit}
               onCancelSavedEdit={handleCancelEdit}
               onZoomIn={zoomIn}
@@ -443,6 +586,7 @@ export default function ForestAreaPage() {
             selectedRegisteredRecord={selectedRegisteredRecord}
             isEditingDraft={isEditingDraft}
             isEditingSaved={isEditingSaved}
+            editState={activeEditState}
             editingSavedForest={activeEditingDraft}
             editSaveError={editSaveError}
             isSavingEdit={isSavingEdit}
@@ -456,6 +600,7 @@ export default function ForestAreaPage() {
             onOpenRegistration={openModal}
             onEnterEditMode={handleEnterEditMode}
             onEditFieldChange={handleEditFieldChange}
+            onStartReplacementDraw={handleStartReplacementDraw}
             onSaveEdit={handleSaveEdit}
             onCancelEdit={handleCancelEdit}
             onDismissUpdateSuccess={() => setUpdateSuccessMessage(null)}
@@ -463,9 +608,20 @@ export default function ForestAreaPage() {
         </main>
       </div>
 
+      <DeleteEditingPolygonModal
+        isOpen={isDeleteEditPolygonModalOpen}
+        forestName={
+          activeEditingDraft?.name || activeEditingDraft?.originalRecord?.name
+        }
+        onConfirm={handleConfirmDeleteEditPolygon}
+        onCancel={handleCancelDeleteEditPolygonModal}
+      />
+
       <ForestRegistrationModal
         isOpen={isModalOpen}
-        selectedPolygon={selectedDraftPolygon || (lastSubmittedRecord ? displayedPolygon : null)}
+        selectedPolygon={
+          selectedDraftPolygon || (lastSubmittedRecord ? displayedPolygon : null)
+        }
         formValues={formValues}
         fieldErrors={fieldErrors}
         submitError={submitError}

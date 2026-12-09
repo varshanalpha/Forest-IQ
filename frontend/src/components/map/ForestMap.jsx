@@ -1,4 +1,15 @@
-import { AlertCircle, Check, Loader2, Lock, Pencil, X } from 'lucide-react'
+import {
+  AlertCircle,
+  Check,
+  Loader2,
+  Lock,
+  Pencil,
+  Pentagon,
+  Trash2,
+  X,
+  XCircle,
+} from 'lucide-react'
+import { FOREST_EDIT_STATES } from '../../constants/mapConfig'
 import DrawingToolbar from './DrawingToolbar'
 import MapControls from './MapControls'
 import MapStyleSwitcher from './MapStyleSwitcher'
@@ -15,6 +26,7 @@ export default function ForestMap({
   drawMode,
   isDrawing,
   isEditing,
+  editState,
   savedForests,
   selectedSavedId,
   editingSavedForest,
@@ -30,6 +42,9 @@ export default function ForestMap({
   onClearAll,
   onExitDrawingMode,
   onToggleDrawingMode,
+  onRequestDeleteEditPolygon,
+  onStartReplacementDraw,
+  onExitReplacementDraw,
   onSaveSavedEdit,
   onCancelSavedEdit,
   onZoomIn,
@@ -43,6 +58,21 @@ export default function ForestMap({
   const activeError = validationError || mapError
   const isEditingSaved = Boolean(editingSavedForest)
   const isViewingSaved = Boolean(selectedSavedId) && !isEditingSaved
+  const hasEditablePolygon = Boolean(editingSavedForest?.feature)
+  const isPolygonRemoved = editState === FOREST_EDIT_STATES.POLYGON_REMOVED
+  const isDrawingReplacement =
+    editState === FOREST_EDIT_STATES.DRAWING_REPLACEMENT
+
+  let editBadgeLabel = editingSavedForest?.name || editingSavedForest?.originalRecord?.name || ''
+  if (isDrawingReplacement) {
+    editBadgeLabel = 'Drawing replacement...'
+  } else if (isPolygonRemoved) {
+    editBadgeLabel = 'Polygon removed'
+  } else if (editState === FOREST_EDIT_STATES.EDITING_REPLACEMENT) {
+    editBadgeLabel = `Replacement: ${editBadgeLabel}`
+  } else {
+    editBadgeLabel = `Editing: ${editBadgeLabel}`
+  }
 
   return (
     <div className="relative h-full min-h-[420px] w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-900 shadow-sm">
@@ -59,7 +89,7 @@ export default function ForestMap({
         savedForests={savedForests}
         selectedSavedId={selectedSavedId}
         hiddenSavedId={editingSavedForest?.forestId || null}
-        selectedPolygon={selectedPolygon}
+        selectedPolygon={selectedPolygon?.feature ? selectedPolygon : null}
         isEditing={isEditing || isEditingSaved}
         isInteractiveSelectionAllowed={!isDrawing && !isEditingSaved}
         onSelectSavedPolygon={onSelectSavedPolygon}
@@ -84,20 +114,59 @@ export default function ForestMap({
           <div
             role="toolbar"
             aria-label="Saved forest area editing controls"
-            className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-white/95 p-1.5 shadow-md backdrop-blur-sm"
+            className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-xl border border-emerald-200 bg-white/95 p-1.5 shadow-md backdrop-blur-sm"
           >
             <div className="flex items-center gap-1.5 rounded-lg bg-[#EAF7EC] px-2.5 py-1 text-xs font-semibold text-[#15612B]">
               <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="max-w-[180px] truncate">
-                Editing: {editingSavedForest.name || editingSavedForest.originalRecord?.name}
-              </span>
+              <span className="max-w-[190px] truncate">{editBadgeLabel}</span>
             </div>
+
+            {isPolygonRemoved && (
+              <button
+                type="button"
+                onClick={onStartReplacementDraw}
+                disabled={isSavingEdit}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#15612B] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#114e22] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Pentagon className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Draw Polygon</span>
+              </button>
+            )}
+
+            {isDrawingReplacement && (
+              <button
+                type="button"
+                onClick={onExitReplacementDraw}
+                disabled={isSavingEdit}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Exit Drawing</span>
+              </button>
+            )}
+
+            {hasEditablePolygon && !isDrawingReplacement && (
+              <button
+                type="button"
+                onClick={onRequestDeleteEditPolygon}
+                disabled={isSavingEdit}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50/80 px-2.5 py-1.5 text-xs font-semibold text-rose-700 transition hover:border-rose-300 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Delete Polygon</span>
+              </button>
+            )}
 
             <button
               type="button"
               onClick={onSaveSavedEdit}
-              disabled={isSavingEdit}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#15612B] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#114e22] disabled:cursor-not-allowed disabled:opacity-65"
+              disabled={isSavingEdit || !hasEditablePolygon || isDrawingReplacement}
+              title={
+                !hasEditablePolygon
+                  ? 'Draw a replacement polygon before saving changes'
+                  : undefined
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#15612B] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#114e22] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isSavingEdit ? (
                 <>
@@ -149,8 +218,11 @@ export default function ForestMap({
 
         {isEditingSaved && (
           <div className="pointer-events-auto rounded-lg border border-emerald-200 bg-white/95 px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm backdrop-blur-sm">
-            Drag white vertex handles to reshape, click lime midpoints to add vertices, or
-            select a vertex and press Delete to remove.
+            {isDrawingReplacement
+              ? 'Click on the map to place replacement polygon vertices. Double-click or click the first vertex to finish.'
+              : isPolygonRemoved
+                ? 'Polygon removed from the editing canvas. Click Draw Polygon to draw a replacement boundary before saving.'
+                : 'Drag white vertex handles to reshape, click lime midpoints to add vertices, or select a vertex and press Delete to remove.'}
           </div>
         )}
 

@@ -158,6 +158,17 @@ export const DRAW_MODES = {
   DRAW_POLYGON: 'draw_polygon',
 }
 
+export const FOREST_EDIT_STATES = {
+  VIEW_MODE: 'VIEW_MODE',
+  EDITING_EXISTING_POLYGON: 'EDITING_EXISTING_POLYGON',
+  POLYGON_REMOVED: 'POLYGON_REMOVED',
+  DRAWING_REPLACEMENT: 'DRAWING_REPLACEMENT',
+  EDITING_REPLACEMENT: 'EDITING_REPLACEMENT',
+  SAVING: 'SAVING',
+  SAVE_SUCCESS: 'SAVE_SUCCESS',
+  CANCELLED: 'CANCELLED',
+}
+
 export const FOREST_DRAW_STYLES = [
   // Polygon fill (brighter lime-green when selected, subtle emerald when unselected)
   {
