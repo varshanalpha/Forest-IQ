@@ -24,3 +24,11 @@ export async function registerForestArea({ name, description, boundary }) {
   })
   return response.data
 }
+
+export async function deleteForestArea(forestId) {
+  ensureApiConfigured()
+  if (!forestId) {
+    throw new Error('Forest area ID is required for deletion.')
+  }
+  await apiClient.delete(`${FOREST_AREAS_ENDPOINT}/${encodeURIComponent(forestId)}`)
+}

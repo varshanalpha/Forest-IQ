@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -39,3 +42,30 @@ def get_forest_areas(
     db: Session = Depends(get_db),
 ) -> list[ForestAreaResponse]:
     return ForestAreaService.list_forest_areas(db=db)
+
+
+@router.delete(
+    "/forest-areas/{forest_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a registered forest area boundary",
+    tags=["Forest Areas"],
+)
+def delete_forest_area(
+    forest_id: uuid.UUID,
+    db: Session = Depends(get_db),
+) -> Response:
+    try:
+        deleted = ForestAreaService.delete_forest_area(db=db, forest_id=forest_id)
+    except IntegrityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Forest area cannot be deleted because dependent records exist.",
+        ) from exc
+
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Forest area '{forest_id}' was not found.",
+        )
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

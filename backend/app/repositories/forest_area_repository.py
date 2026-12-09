@@ -1,4 +1,5 @@
 import json
+import uuid
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -6,6 +7,7 @@ from typing import Any
 from geoalchemy2 import Geography
 from geoalchemy2.elements import WKTElement
 from sqlalchemy import cast, func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models.forest_area import ForestArea
@@ -132,3 +134,22 @@ class ForestAreaRepository:
             )
             for row in rows
         ]
+
+    @staticmethod
+    def delete_by_id(db: Session, forest_id: uuid.UUID) -> bool:
+        """Delete a single registered forest area by UUID with transaction rollback on failure."""
+        forest_area = db.execute(
+            select(ForestArea).where(ForestArea.id == forest_id)
+        ).scalar_one_or_none()
+
+        if forest_area is None:
+            return False
+
+        try:
+            db.delete(forest_area)
+            db.commit()
+        except SQLAlchemyError:
+            db.rollback()
+            raise
+
+        return True

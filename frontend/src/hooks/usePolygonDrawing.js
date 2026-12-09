@@ -269,8 +269,33 @@ export function usePolygonDrawing({
   // Sync persisted forest polygons from GET /api/forest-areas into MapboxDraw once ready
   useEffect(() => {
     const draw = drawRef.current
-    if (!isMapReady || !draw || !Array.isArray(savedRecords) || savedRecords.length === 0) {
+    if (!isMapReady || !draw || !Array.isArray(savedRecords)) {
       return
+    }
+
+    const activeSavedIds = new Set(
+      savedRecords.map((item) => item?.id).filter(Boolean)
+    )
+    const deletedHydratedIds = []
+
+    for (const existingId of hydratedIdsRef.current) {
+      const meta = metadataMapRef.current.get(existingId)
+      if (!activeSavedIds.has(existingId) && meta?.status === 'Registered') {
+        draw.delete(existingId)
+        metadataMapRef.current.delete(existingId)
+        lastValidFeatureMapRef.current.delete(existingId)
+        hydratedIdsRef.current.delete(existingId)
+        deletedHydratedIds.push(existingId)
+      }
+    }
+
+    let rafId = null
+    if (deletedHydratedIds.length > 0) {
+      rafId = window.requestAnimationFrame(() => {
+        setSelectedDrawId((prev) =>
+          prev && deletedHydratedIds.includes(prev) ? null : prev
+        )
+      })
     }
 
     for (const saved of savedRecords) {
@@ -307,6 +332,12 @@ export function usePolygonDrawing({
         properties: {},
         geometry: structuredClone(saved.boundary.geometry),
       })
+    }
+
+    return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId)
+      }
     }
   }, [dismissedSavedIds, isMapReady, savedRecords])
 

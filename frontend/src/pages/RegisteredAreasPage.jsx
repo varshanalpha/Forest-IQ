@@ -12,14 +12,16 @@ import {
   RefreshCw,
   Search,
   SquareDashed,
+  Trash2,
   Trees,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import DeleteForestModal from '../components/forest/DeleteForestModal'
 import RegisteredAreaDetailPanel from '../components/forest/RegisteredAreaDetailPanel'
 import Sidebar from '../components/layout/Sidebar'
-import { fetchForestAreas } from '../services/forestAreaService'
+import { useForestAreas } from '../hooks/useForestAreas'
 import { formatAreaHectares, formatAreaSqKm } from '../utils/geoUtils'
 
 function shortenUuid(uuid) {
@@ -38,75 +40,27 @@ function formatRegistrationDate(isoValue) {
 
 export default function RegisteredAreasPage() {
   const navigate = useNavigate()
+  const {
+    registeredForests: records,
+    isLoading,
+    loadError: error,
+    deletingIds,
+    refreshForestAreas,
+    removeRegisteredForest,
+  } = useForestAreas()
+
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
-  const [records, setRecords] = useState([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [error, setError] = useState(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedRecordId, setSelectedRecordId] = useState(null)
   const [copiedUuid, setCopiedUuid] = useState(null)
-  const activeControllerRef = useRef(null)
 
-  const loadForestAreas = useCallback(async () => {
-    activeControllerRef.current?.abort()
-    const controller = new AbortController()
-    activeControllerRef.current = controller
+  const [pendingDeleteRecord, setPendingDeleteRecord] = useState(null)
+  const [deleteError, setDeleteError] = useState(null)
+  const [deleteSuccessMessage, setDeleteSuccessMessage] = useState(null)
 
-    setIsLoading(true)
-    setError(null)
-
-    try {
-      const data = await fetchForestAreas(controller.signal)
-      if (!controller.signal.aborted) {
-        setRecords(data)
-      }
-    } catch (err) {
-      if (controller.signal.aborted || err?.name === 'CanceledError' || err?.name === 'AbortError') {
-        return
-      }
-      setError(
-        err?.response?.data?.detail ||
-          err?.message ||
-          'Unable to load registered forest areas from the server.'
-      )
-    } finally {
-      if (!controller.signal.aborted) {
-        setIsLoading(false)
-      }
-    }
-  }, [])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    activeControllerRef.current = controller
-
-    fetchForestAreas(controller.signal)
-      .then((data) => {
-        if (!controller.signal.aborted) {
-          setRecords(data)
-          setError(null)
-        }
-      })
-      .catch((err) => {
-        if (controller.signal.aborted || err?.name === 'CanceledError' || err?.name === 'AbortError') {
-          return
-        }
-        setError(
-          err?.response?.data?.detail ||
-            err?.message ||
-            'Unable to load registered forest areas from the server.'
-        )
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setIsLoading(false)
-        }
-      })
-
-    return () => {
-      controller.abort()
-    }
-  }, [])
+  const handleRefresh = useCallback(() => {
+    refreshForestAreas().catch(() => {})
+  }, [refreshForestAreas])
 
   useEffect(() => {
     if (!copiedUuid) return
@@ -114,8 +68,13 @@ export default function RegisteredAreasPage() {
     return () => window.clearTimeout(timer)
   }, [copiedUuid])
 
+  useEffect(() => {
+    if (!deleteSuccessMessage) return
+    const timer = window.setTimeout(() => setDeleteSuccessMessage(null), 5000)
+    return () => window.clearTimeout(timer)
+  }, [deleteSuccessMessage])
+
   const summary = useMemo(() => {
-    const totalCount = records.length
     const combinedHectares = records.reduce(
       (sum, item) => sum + (Number(item?.area_hectares) || 0),
       0
@@ -125,7 +84,6 @@ export default function RegisteredAreasPage() {
     ).length
 
     return {
-      totalCount,
       combinedHectares,
       activeRegisteredCount,
     }
@@ -162,6 +120,47 @@ export default function RegisteredAreasPage() {
       })
     },
     [navigate]
+  )
+
+  const handleRequestDelete = useCallback((record) => {
+    setDeleteError(null)
+    setPendingDeleteRecord(record)
+  }, [])
+
+  const handleCancelDelete = useCallback(() => {
+    if (pendingDeleteRecord && deletingIds.has(pendingDeleteRecord.id)) {
+      return
+    }
+    setPendingDeleteRecord(null)
+    setDeleteError(null)
+  }, [deletingIds, pendingDeleteRecord])
+
+  const handleConfirmDelete = useCallback(async () => {
+    if (!pendingDeleteRecord?.id || deletingIds.has(pendingDeleteRecord.id)) {
+      return
+    }
+
+    const target = pendingDeleteRecord
+    setDeleteError(null)
+
+    try {
+      await removeRegisteredForest(target.id)
+      setPendingDeleteRecord(null)
+      setSelectedRecordId((prev) => (prev === target.id ? null : prev))
+      setDeleteSuccessMessage(
+        `Forest area "${target.name}" was permanently deleted.`
+      )
+    } catch (err) {
+      setDeleteError(
+        err?.response?.data?.detail ||
+          err?.message ||
+          'Failed to delete forest area from the database. Please try again.'
+      )
+    }
+  }, [deletingIds, pendingDeleteRecord, removeRegisteredForest])
+
+  const isPendingTargetDeleting = Boolean(
+    pendingDeleteRecord && deletingIds.has(pendingDeleteRecord.id)
   )
 
   return (
@@ -218,7 +217,7 @@ export default function RegisteredAreasPage() {
 
             <button
               type="button"
-              onClick={loadForestAreas}
+              onClick={handleRefresh}
               disabled={isLoading}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
             >
@@ -236,25 +235,8 @@ export default function RegisteredAreasPage() {
             {/* Database-derived summary cards */}
             <section
               aria-label="Registered forest area summary"
-              className="grid grid-cols-1 gap-4 sm:grid-cols-3"
+              className="grid grid-cols-1 gap-4 sm:grid-cols-2"
             >
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
-                    Total Registered Forests
-                  </span>
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#EAF7EC] text-[#15612B]">
-                    <Trees className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                </div>
-                <p className="mt-2.5 text-2xl font-bold text-slate-900 tabular-nums">
-                  {summary.totalCount}
-                </p>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Persisted in PostGIS database
-                </p>
-              </div>
-
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
@@ -290,6 +272,30 @@ export default function RegisteredAreasPage() {
               </div>
             </section>
 
+            {/* Deletion success feedback */}
+            {deleteSuccessMessage && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-[#EAF7EC] px-4 py-3 text-sm text-[#15612B]"
+              >
+                <div className="flex items-center gap-2.5">
+                  <CheckCircle2 className="h-4.5 w-4.5 shrink-0" aria-hidden="true" />
+                  <p className="text-xs font-semibold sm:text-sm">
+                    {deleteSuccessMessage}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDeleteSuccessMessage(null)}
+                  aria-label="Dismiss notification"
+                  className="rounded-lg p-1 text-[#15612B]/70 transition hover:bg-emerald-200/50 hover:text-[#15612B]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+
             {/* API Error banner (preserves already loaded records) */}
             {error && (
               <div
@@ -308,7 +314,7 @@ export default function RegisteredAreasPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={loadForestAreas}
+                  onClick={handleRefresh}
                   className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-rose-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 sm:self-center"
                 >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -394,6 +400,7 @@ export default function RegisteredAreasPage() {
                       {filteredRecords.map((record) => {
                         const isSelected = selectedRecordId === record.id
                         const isCopied = copiedUuid === record.id
+                        const isRecordDeleting = deletingIds.has(record.id)
 
                         return (
                           <article
@@ -494,7 +501,7 @@ export default function RegisteredAreasPage() {
                                 )}
                               </button>
 
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 <button
                                   type="button"
                                   onClick={() => setSelectedRecordId(record.id)}
@@ -510,6 +517,16 @@ export default function RegisteredAreasPage() {
                                 >
                                   <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
                                   <span>View on Map</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRequestDelete(record)}
+                                  disabled={isRecordDeleting}
+                                  aria-label={`Delete ${record.name}`}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/75 px-2.5 py-1 text-xs font-semibold text-rose-700 transition hover:border-rose-300 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>Delete</span>
                                 </button>
                               </div>
                             </div>
@@ -534,6 +551,14 @@ export default function RegisteredAreasPage() {
           </div>
         </main>
       </div>
+
+      <DeleteForestModal
+        targetForest={pendingDeleteRecord}
+        isDeleting={isPendingTargetDeleting}
+        errorMessage={deleteError}
+        onConfirm={handleConfirmDelete}
+        onCancel={handleCancelDelete}
+      />
     </div>
   )
 }

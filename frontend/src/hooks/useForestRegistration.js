@@ -1,8 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  fetchForestAreas,
-  registerForestArea,
-} from '../services/forestAreaService'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { useForestAreas } from '../hooks/useForestAreas'
+import { registerForestArea } from '../services/forestAreaService'
 import { validatePolygonGeometry } from '../utils/geoUtils'
 
 const MIN_NAME_LENGTH = 2
@@ -24,6 +22,12 @@ export function validateForestName(rawName) {
 
 export function useForestRegistration({ markPolygonRegistered }) {
   const isSubmittingRef = useRef(false)
+  const {
+    registeredForests,
+    isLoading: isLoadingSaved,
+    loadError,
+    addRegisteredForest,
+  } = useForestAreas()
 
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [formValues, setFormValues] = useState({ name: '', description: '' })
@@ -31,45 +35,18 @@ export function useForestRegistration({ markPolygonRegistered }) {
   const [touchedFields, setTouchedFields] = useState({ name: false })
   const [submitError, setSubmitError] = useState(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [registeredForests, setRegisteredForests] = useState([])
-  const [registeredByDrawId, setRegisteredByDrawId] = useState({})
+  const [localDraftDrawIds, setLocalDraftDrawIds] = useState(() => new Set())
   const [lastSubmittedRecord, setLastSubmittedRecord] = useState(null)
-  const [isLoadingSaved, setIsLoadingSaved] = useState(true)
-  const [loadError, setLoadError] = useState(null)
 
-  useEffect(() => {
-    const controller = new AbortController()
-
-    fetchForestAreas(controller.signal)
-      .then((records) => {
-        if (controller.signal.aborted) return
-
-        const byId = {}
-        for (const record of records) {
-          if (record?.id) {
-            byId[record.id] = record
-          }
-        }
-        setRegisteredForests(records)
-        setRegisteredByDrawId(byId)
-        setLoadError(null)
-      })
-      .catch((err) => {
-        if (controller.signal.aborted || err?.name === 'CanceledError') return
-        setLoadError(
-          err?.message || 'Unable to load saved forest areas from the server.'
-        )
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setIsLoadingSaved(false)
-        }
-      })
-
-    return () => {
-      controller.abort()
+  const registeredByDrawId = useMemo(() => {
+    const byId = {}
+    for (const record of registeredForests) {
+      if (record?.id && !localDraftDrawIds.has(record.id)) {
+        byId[record.id] = record
+      }
     }
-  }, [])
+    return byId
+  }, [localDraftDrawIds, registeredForests])
 
   const openModal = useCallback(
     (targetPolygon) => {
@@ -129,19 +106,14 @@ export function useForestRegistration({ markPolygonRegistered }) {
 
   const handlePolygonUpdated = useCallback(
     (drawId) => {
-      if (!drawId) return
-      const existing = registeredByDrawId[drawId]
-      if (!existing) return
+      if (!drawId || !registeredByDrawId[drawId]) return
 
-      setRegisteredByDrawId((prev) => {
-        if (!prev[drawId]) return prev
-        const next = { ...prev }
-        delete next[drawId]
+      setLocalDraftDrawIds((prev) => {
+        if (prev.has(drawId)) return prev
+        const next = new Set(prev)
+        next.add(drawId)
         return next
       })
-      setRegisteredForests((prev) =>
-        prev.filter((record) => record.id !== existing.id)
-      )
     },
     [registeredByDrawId]
   )
@@ -151,37 +123,29 @@ export function useForestRegistration({ markPolygonRegistered }) {
       const idSet = deletedDrawIds instanceof Set ? deletedDrawIds : new Set(deletedDrawIds)
       if (idSet.size === 0) return
 
-      const removedRecordIds = new Set()
-      for (const [drawId, record] of Object.entries(registeredByDrawId)) {
-        if (idSet.has(drawId)) {
-          removedRecordIds.add(record.id)
-        }
-      }
-      if (removedRecordIds.size === 0) return
-
-      setRegisteredByDrawId((prev) => {
-        const next = {}
-        for (const [drawId, record] of Object.entries(prev)) {
-          if (!idSet.has(drawId)) {
-            next[drawId] = record
+      setLocalDraftDrawIds((prev) => {
+        const next = new Set(prev)
+        let changed = false
+        for (const drawId of idSet) {
+          if (registeredByDrawId[drawId] && !next.has(drawId)) {
+            next.add(drawId)
+            changed = true
           }
         }
-        return next
+        return changed ? next : prev
       })
-      setRegisteredForests((prev) =>
-        prev.filter((record) => !removedRecordIds.has(record.id))
-      )
     },
     [registeredByDrawId]
   )
 
   const handlePolygonsCleared = useCallback(() => {
-    setRegisteredByDrawId({})
-    setRegisteredForests([])
+    setLocalDraftDrawIds(
+      new Set(registeredForests.map((record) => record?.id).filter(Boolean))
+    )
     setIsModalOpen(false)
     setLastSubmittedRecord(null)
     setSubmitError(null)
-  }, [])
+  }, [registeredForests])
 
   const submitRegistration = useCallback(
     async (targetPolygon) => {
@@ -229,11 +193,14 @@ export function useForestRegistration({ markPolygonRegistered }) {
           boundary: targetPolygon.feature,
         })
 
-        setRegisteredForests((prev) => [savedRecord, ...prev])
-        setRegisteredByDrawId((prev) => ({
-          ...prev,
-          [savedRecord.id]: savedRecord,
-        }))
+        setLocalDraftDrawIds((prev) => {
+          if (!prev.has(oldDrawId) && !prev.has(savedRecord.id)) return prev
+          const next = new Set(prev)
+          next.delete(oldDrawId)
+          next.delete(savedRecord.id)
+          return next
+        })
+        addRegisteredForest(savedRecord)
         markPolygonRegistered?.(oldDrawId, savedRecord)
         setLastSubmittedRecord(savedRecord)
         return true
@@ -248,6 +215,7 @@ export function useForestRegistration({ markPolygonRegistered }) {
       }
     },
     [
+      addRegisteredForest,
       formValues.description,
       formValues.name,
       lastSubmittedRecord,

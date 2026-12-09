@@ -1,3 +1,5 @@
+import uuid
+
 from sqlalchemy.orm import Session
 
 from app.repositories.forest_area_repository import (
@@ -77,3 +79,8 @@ class ForestAreaService:
     def list_forest_areas(db: Session) -> list[ForestAreaResponse]:
         rows = ForestAreaRepository.list_all(db)
         return [ForestAreaService._to_response(row) for row in rows]
+
+    @staticmethod
+    def delete_forest_area(db: Session, forest_id: uuid.UUID) -> bool:
+        """Delete a registered forest area by UUID; returns False if not found."""
+        return ForestAreaRepository.delete_by_id(db=db, forest_id=forest_id)
