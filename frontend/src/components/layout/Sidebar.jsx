@@ -1,7 +1,23 @@
-import { BarChart2, FileText, Leaf, Map, Settings, X } from 'lucide-react'
+import { BarChart2, FileText, Leaf, Map, Settings, Trees, X } from 'lucide-react'
+import { NavLink, useLocation } from 'react-router-dom'
 
 const NAV_ITEMS = [
-  { id: 'live-map', label: 'Live Map', icon: Map, implemented: true },
+  {
+    id: 'live-map',
+    label: 'Live Map',
+    icon: Map,
+    to: '/',
+    matchPaths: ['/', '/forest-areas'],
+    implemented: true,
+  },
+  {
+    id: 'registered-areas',
+    label: 'Registered Areas',
+    icon: Trees,
+    to: '/registered-areas',
+    matchPaths: ['/registered-areas'],
+    implemented: true,
+  },
   { id: 'analysis', label: 'Analysis', icon: BarChart2, implemented: false },
   { id: 'reports', label: 'Reports', icon: FileText, implemented: false },
   { id: 'settings', label: 'Settings', icon: Settings, implemented: false },
@@ -22,6 +38,8 @@ function ForestSilhouetteWatermark() {
 }
 
 export default function Sidebar({ isOpen, onClose }) {
+  const { pathname } = useLocation()
+
   return (
     <>
       {isOpen && (
@@ -63,20 +81,27 @@ export default function Sidebar({ isOpen, onClose }) {
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon
               if (item.implemented) {
+                const isActive = item.matchPaths.includes(pathname)
                 return (
-                  <a
+                  <NavLink
                     key={item.id}
-                    href="#live-map"
-                    aria-current="page"
-                    onClick={(e) => {
-                      e.preventDefault()
-                      onClose?.()
-                    }}
-                    className="flex items-center gap-3 rounded-xl border border-emerald-200/70 bg-[#EAF7EC] px-3.5 py-2.5 text-sm font-semibold text-[#15612B] transition"
+                    to={item.to}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => onClose?.()}
+                    className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-sm transition ${
+                      isActive
+                        ? 'border-emerald-200/70 bg-[#EAF7EC] font-semibold text-[#15612B]'
+                        : 'border-transparent font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    }`}
                   >
-                    <Icon className="h-4.5 w-4.5 shrink-0 text-[#15612B]" aria-hidden="true" />
+                    <Icon
+                      className={`h-4.5 w-4.5 shrink-0 ${
+                        isActive ? 'text-[#15612B]' : 'text-slate-400'
+                      }`}
+                      aria-hidden="true"
+                    />
                     <span>{item.label}</span>
-                  </a>
+                  </NavLink>
                 )
               }
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import ForestInfoPanel from '../components/forest/ForestInfoPanel'
 import ForestRegistrationModal from '../components/forest/ForestRegistrationModal'
 import Header from '../components/layout/Header'
@@ -9,12 +10,15 @@ import { useForestRegistration } from '../hooks/useForestRegistration'
 import { usePolygonDrawing } from '../hooks/usePolygonDrawing'
 
 export default function ForestAreaPage() {
+  const location = useLocation()
+  const navigate = useNavigate()
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
   const [isInfoPanelOpen, setIsInfoPanelOpen] = useState(false)
 
   const infoPanelRef = useRef(null)
   const registrationCallbacksRef = useRef({})
   const markPolygonRegisteredRef = useRef(null)
+  const handledFocusKeyRef = useRef(null)
 
   const {
     containerRef,
@@ -138,16 +142,38 @@ export default function ForestAreaPage() {
     [changeMapStyle, prepareForStyleChange, restoreAfterStyleChange]
   )
 
-  const handleSelectBoundary = useCallback(
-    (drawId) => {
-      selectPolygon(drawId)
-      const target = polygons.find((item) => item.drawId === drawId)
-      if (target?.feature) {
+  const focusForestId = location.state?.focusForestId || null
+
+  useEffect(() => {
+    if (!focusForestId || !isMapReady) return
+
+    const focusKey = `${location.key}:${focusForestId}`
+    if (handledFocusKeyRef.current === focusKey) return
+
+    const target = polygons.find((item) => item.drawId === focusForestId)
+    if (!target) return
+
+    handledFocusKeyRef.current = focusKey
+
+    const rafId = window.requestAnimationFrame(() => {
+      selectPolygon(target.drawId)
+      if (target.feature) {
         fitPolygonBounds(target.feature)
       }
-    },
-    [fitPolygonBounds, polygons, selectPolygon]
-  )
+      navigate(location.pathname, { replace: true, state: null })
+    })
+
+    return () => window.cancelAnimationFrame(rafId)
+  }, [
+    fitPolygonBounds,
+    focusForestId,
+    isMapReady,
+    location.key,
+    location.pathname,
+    navigate,
+    polygons,
+    selectPolygon,
+  ])
 
   const handleDismissError = useCallback(() => {
     dismissDrawError()
@@ -203,16 +229,13 @@ export default function ForestAreaPage() {
 
           <ForestInfoPanel
             panelRef={infoPanelRef}
-            polygons={polygons}
             selectedPolygon={selectedPolygon}
-            registeredByDrawId={registeredByDrawId}
             selectedRegisteredRecord={selectedRegisteredRecord}
             isEditing={isEditing}
             isLoadingSaved={isLoadingSaved}
             loadError={loadError}
             isMobileOpen={isInfoPanelOpen}
             onCloseMobile={() => setIsInfoPanelOpen(false)}
-            onSelectPolygon={handleSelectBoundary}
             onStartDrawing={startDrawing}
             onOpenRegistration={openModal}
           />

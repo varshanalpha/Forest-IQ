@@ -19,16 +19,13 @@ import GeoJSONViewer from './GeoJSONViewer'
 
 export default function ForestInfoPanel({
   panelRef,
-  polygons,
   selectedPolygon,
-  registeredByDrawId,
   selectedRegisteredRecord,
   isEditing,
   isLoadingSaved,
   loadError,
   isMobileOpen,
   onCloseMobile,
-  onSelectPolygon,
   onStartDrawing,
   onOpenRegistration,
 }) {
@@ -77,39 +74,6 @@ export default function ForestInfoPanel({
           className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
         >
           {loadError}
-        </div>
-      )}
-
-      {polygons.length > 0 && (
-        <div className="mt-3.5">
-          <p className="mb-1.5 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            Defined Boundaries ({polygons.length})
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {polygons.map((item) => {
-              const active = selectedPolygon?.drawId === item.drawId
-              const registered = registeredByDrawId?.[item.drawId]
-              return (
-                <button
-                  key={item.drawId}
-                  type="button"
-                  onClick={() => onSelectPolygon(item.drawId)}
-                  className={`inline-flex max-w-full items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                    active
-                      ? 'border-emerald-300 bg-[#EAF7EC] text-[#15612B]'
-                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  {registered && (
-                    <CheckCircle2 className="h-3 w-3 shrink-0 text-[#15612B]" aria-hidden="true" />
-                  )}
-                  <span className={registered ? 'truncate' : 'font-mono'}>
-                    {registered ? registered.name : item.id}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
         </div>
       )}
 
