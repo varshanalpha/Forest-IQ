@@ -4,6 +4,7 @@ import { DRAW_MODES, FOREST_DRAW_STYLES } from '../constants/mapConfig'
 import {
   buildForestGeoJsonFeature,
   generateTemporaryPolygonId,
+  normalizePolygonFeature,
 } from '../utils/geoJsonUtils'
 import {
   calculatePolygonMetrics,
@@ -18,11 +19,27 @@ function configureDrawClassesForMapLibre() {
   MapboxDraw.constants.classes.ATTRIBUTION = 'maplibregl-ctrl-attrib'
 }
 
-export function usePolygonDrawing({ mapRef, isMapReady }) {
+export function usePolygonDrawing({
+  mapRef,
+  isMapReady,
+  onPolygonUpdated,
+  onPolygonsDeleted,
+  onPolygonsCleared,
+}) {
   const drawRef = useRef(null)
   const metadataMapRef = useRef(new Map())
   const lastValidFeatureMapRef = useRef(new Map())
   const styleSnapshotRef = useRef(null)
+
+  const onPolygonUpdatedRef = useRef(onPolygonUpdated)
+  const onPolygonsDeletedRef = useRef(onPolygonsDeleted)
+  const onPolygonsClearedRef = useRef(onPolygonsCleared)
+
+  useEffect(() => {
+    onPolygonUpdatedRef.current = onPolygonUpdated
+    onPolygonsDeletedRef.current = onPolygonsDeleted
+    onPolygonsClearedRef.current = onPolygonsCleared
+  }, [onPolygonUpdated, onPolygonsDeleted, onPolygonsCleared])
 
   const [drawMode, setDrawMode] = useState(DRAW_MODES.SIMPLE_SELECT)
   const [polygons, setPolygons] = useState([])
@@ -33,6 +50,9 @@ export function usePolygonDrawing({ mapRef, isMapReady }) {
     const drawId = rawFeature.id
     const now = new Date().toISOString()
     const existingMeta = metadataMapRef.current.get(drawId)
+
+    // Normalize coordinates first so metrics, map state, and exported GeoJSON match identically.
+    const normalizedFeature = normalizePolygonFeature(rawFeature)
 
     const metadata = existingMeta
       ? {
@@ -48,10 +68,10 @@ export function usePolygonDrawing({ mapRef, isMapReady }) {
         }
 
     metadataMapRef.current.set(drawId, metadata)
-    lastValidFeatureMapRef.current.set(drawId, structuredClone(rawFeature))
+    lastValidFeatureMapRef.current.set(drawId, structuredClone(normalizedFeature))
 
-    const metrics = calculatePolygonMetrics(rawFeature)
-    const geoJsonFeature = buildForestGeoJsonFeature(rawFeature, metadata, metrics)
+    const metrics = calculatePolygonMetrics(normalizedFeature)
+    const geoJsonFeature = buildForestGeoJsonFeature(normalizedFeature, metadata, metrics)
 
     const record = {
       drawId,
@@ -99,15 +119,18 @@ export function usePolygonDrawing({ mapRef, isMapReady }) {
     const handleCreate = (event) => {
       const createdFeatures = event?.features || []
       for (const rawFeature of createdFeatures) {
-        const validation = validatePolygonGeometry(rawFeature)
+        const normalized = normalizePolygonFeature(rawFeature)
+        const validation = validatePolygonGeometry(normalized)
         if (!validation.isValid) {
           draw.delete(rawFeature.id)
           setValidationError(validation.error)
           continue
         }
 
+        // Sync normalized coordinates back into MapboxDraw so map geometry matches state exactly
+        draw.add(normalized)
         setValidationError(null)
-        upsertPolygonRecord(rawFeature, 'Draft boundary')
+        upsertPolygonRecord(normalized, 'Draft boundary')
         setSelectedDrawId(rawFeature.id)
       }
     }
@@ -115,7 +138,8 @@ export function usePolygonDrawing({ mapRef, isMapReady }) {
     const handleUpdate = (event) => {
       const updatedFeatures = event?.features || []
       for (const rawFeature of updatedFeatures) {
-        const validation = validatePolygonGeometry(rawFeature)
+        const normalized = normalizePolygonFeature(rawFeature)
+        const validation = validatePolygonGeometry(normalized)
         if (!validation.isValid) {
           setValidationError(validation.error)
           const previousValid = lastValidFeatureMapRef.current.get(rawFeature.id)
@@ -125,8 +149,19 @@ export function usePolygonDrawing({ mapRef, isMapReady }) {
           continue
         }
 
+        draw.add(normalized)
         setValidationError(null)
-        upsertPolygonRecord(rawFeature, 'Draft boundary')
+
+        // Editing a registered polygon invalidates registration and transitions it back to Draft
+        const existingMeta = metadataMapRef.current.get(rawFeature.id)
+        const wasRegistered = existingMeta?.status === 'Registered'
+        const updatedRecord = upsertPolygonRecord(
+          normalized,
+          wasRegistered ? 'Draft boundary' : undefined
+        )
+        if (wasRegistered) {
+          onPolygonUpdatedRef.current?.(rawFeature.id, updatedRecord)
+        }
       }
     }
 
@@ -143,6 +178,7 @@ export function usePolygonDrawing({ mapRef, isMapReady }) {
       setSelectedDrawId((prevSelected) =>
         prevSelected && deletedIds.has(prevSelected) ? null : prevSelected
       )
+      onPolygonsDeletedRef.current?.(deletedIds)
     }
 
     const handleSelectionChange = (event) => {
@@ -286,15 +322,17 @@ export function usePolygonDrawing({ mapRef, isMapReady }) {
     const draw = drawRef.current
     if (!draw || !selectedDrawId) return
 
-    draw.delete(selectedDrawId)
-    metadataMapRef.current.delete(selectedDrawId)
-    lastValidFeatureMapRef.current.delete(selectedDrawId)
+    const deletedId = selectedDrawId
+    draw.delete(deletedId)
+    metadataMapRef.current.delete(deletedId)
+    lastValidFeatureMapRef.current.delete(deletedId)
 
-    setPolygons((prev) => prev.filter((item) => item.drawId !== selectedDrawId))
+    setPolygons((prev) => prev.filter((item) => item.drawId !== deletedId))
     setSelectedDrawId(null)
     setValidationError(null)
     draw.changeMode(DRAW_MODES.SIMPLE_SELECT)
     setDrawMode(DRAW_MODES.SIMPLE_SELECT)
+    onPolygonsDeletedRef.current?.(new Set([deletedId]))
   }, [selectedDrawId])
 
   const clearAll = useCallback(() => {
@@ -310,6 +348,7 @@ export function usePolygonDrawing({ mapRef, isMapReady }) {
     setValidationError(null)
     draw.changeMode(DRAW_MODES.SIMPLE_SELECT)
     setDrawMode(DRAW_MODES.SIMPLE_SELECT)
+    onPolygonsClearedRef.current?.()
   }, [])
 
   const clearSelection = useCallback(() => {
@@ -329,6 +368,41 @@ export function usePolygonDrawing({ mapRef, isMapReady }) {
     setSelectedDrawId(drawId)
     draw.changeMode(DRAW_MODES.SIMPLE_SELECT, { featureIds: [drawId] })
     setDrawMode(DRAW_MODES.SIMPLE_SELECT)
+  }, [])
+
+  const markPolygonRegistered = useCallback((drawId, registeredRecord) => {
+    if (!drawId) return
+
+    const existingMeta = metadataMapRef.current.get(drawId)
+    const now = registeredRecord?.created_at || new Date().toISOString()
+
+    if (existingMeta) {
+      metadataMapRef.current.set(drawId, {
+        ...existingMeta,
+        status: 'Registered',
+        updatedAt: now,
+      })
+    }
+
+    setPolygons((prev) =>
+      prev.map((item) => {
+        if (item.drawId !== drawId) return item
+        return {
+          ...item,
+          status: 'Registered',
+          updatedAt: now,
+          feature: {
+            ...item.feature,
+            properties: {
+              ...item.feature.properties,
+              status: 'registered',
+              forest_id: registeredRecord?.id ?? item.feature.properties.forest_id,
+              forest_name: registeredRecord?.name ?? item.feature.properties.forest_name,
+            },
+          },
+        }
+      })
+    )
   }, [])
 
   const dismissError = useCallback(() => {
@@ -358,6 +432,7 @@ export function usePolygonDrawing({ mapRef, isMapReady }) {
     clearAll,
     clearSelection,
     selectPolygon,
+    markPolygonRegistered,
     dismissError,
   }
 }

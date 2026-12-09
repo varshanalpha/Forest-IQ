@@ -1,8 +1,11 @@
 import {
+  BookmarkCheck,
+  CheckCircle2,
   Crosshair,
   Layers,
   MapPin,
   Pentagon,
+  Save,
   SquareDashed,
   Trees,
   X,
@@ -15,18 +18,26 @@ import {
 import GeoJSONViewer from './GeoJSONViewer'
 
 export default function ForestInfoPanel({
+  panelRef,
   polygons,
   selectedPolygon,
+  registeredByDrawId,
+  selectedRegisteredRecord,
   isEditing,
   isMobileOpen,
   onCloseMobile,
   onSelectPolygon,
   onStartDrawing,
+  onOpenRegistration,
 }) {
+  const isRegistered = Boolean(selectedRegisteredRecord)
+
   return (
     <aside
+      ref={panelRef}
+      tabIndex={-1}
       aria-label="Selected forest area details"
-      className={`flex flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm xl:static xl:flex xl:w-84 xl:shrink-0 ${
+      className={`flex flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm focus:ring-2 focus:ring-emerald-500/30 focus:outline-none xl:static xl:flex xl:w-84 xl:shrink-0 xl:overflow-y-auto ${
         isMobileOpen
           ? 'fixed right-4 bottom-4 left-4 z-30 max-h-[75vh] overflow-y-auto shadow-xl sm:left-auto sm:w-96 xl:max-h-none xl:shadow-sm'
           : 'hidden xl:flex'
@@ -60,18 +71,22 @@ export default function ForestInfoPanel({
           <div className="flex flex-wrap gap-1.5">
             {polygons.map((item) => {
               const active = selectedPolygon?.drawId === item.drawId
+              const itemRegistered = Boolean(registeredByDrawId?.[item.drawId])
               return (
                 <button
                   key={item.drawId}
                   type="button"
                   onClick={() => onSelectPolygon(item.drawId)}
-                  className={`rounded-lg border px-2 py-1 text-xs font-mono font-medium transition ${
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-mono font-medium transition ${
                     active
                       ? 'border-emerald-300 bg-[#EAF7EC] text-[#15612B]'
                       : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
                   }`}
                 >
-                  {item.id}
+                  {itemRegistered && (
+                    <CheckCircle2 className="h-3 w-3 text-[#15612B]" aria-hidden="true" />
+                  )}
+                  <span>{item.id}</span>
                 </button>
               )
             })}
@@ -92,20 +107,41 @@ export default function ForestInfoPanel({
             <span className="text-xs font-medium text-slate-500">Boundary Status</span>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-                isEditing
+                isEditing || isRegistered
                   ? 'border-emerald-200 bg-[#EAF7EC] text-[#15612B]'
                   : 'border-amber-200/80 bg-amber-50 text-amber-800'
               }`}
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  isEditing ? 'bg-emerald-500' : 'bg-amber-400'
+                  isEditing || isRegistered ? 'bg-emerald-500' : 'bg-amber-400'
                 }`}
                 aria-hidden="true"
               />
-              {isEditing ? 'Editing vertices' : selectedPolygon.status}
+              {isEditing
+                ? 'Editing vertices'
+                : isRegistered
+                  ? 'Registered'
+                  : selectedPolygon.status}
             </span>
           </div>
+
+          {selectedRegisteredRecord && (
+            <div className="mt-3 rounded-xl border border-emerald-200/80 bg-[#EAF7EC]/70 p-3">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#15612B]">
+                <BookmarkCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{selectedRegisteredRecord.name}</span>
+              </div>
+              {selectedRegisteredRecord.description && (
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                  {selectedRegisteredRecord.description}
+                </p>
+              )}
+              <p className="mt-1.5 truncate font-mono text-[11px] text-slate-500">
+                ID: {selectedRegisteredRecord.id}
+              </p>
+            </div>
+          )}
 
           <div className="mt-3 divide-y divide-slate-100 border-t border-slate-100">
             <div className="flex items-center gap-3.5 py-3.5">
@@ -162,6 +198,35 @@ export default function ForestInfoPanel({
           </div>
 
           <GeoJSONViewer feature={selectedPolygon.feature} />
+
+          <div className="mt-4 border-t border-slate-100 pt-4">
+            {isRegistered ? (
+              <div
+                aria-label="Forest area registered"
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-[#EAF7EC] px-4 py-2.5 text-sm font-semibold text-[#15612B]"
+              >
+                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Forest Area Registered</span>
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={onOpenRegistration}
+                  disabled={isEditing}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#15612B] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#114e22] focus:ring-2 focus:ring-emerald-500/40 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Save className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Save Forest Area</span>
+                </button>
+                {isEditing && (
+                  <p className="mt-1.5 text-center text-[11px] text-slate-500">
+                    Finish vertex editing before saving this boundary.
+                  </p>
+                )}
+              </>
+            )}
+          </div>
         </div>
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">

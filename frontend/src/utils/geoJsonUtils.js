@@ -8,6 +8,21 @@ export function generateTemporaryPolygonId() {
 }
 
 /**
+ * Generate a UUID v4 identifier for registered forest records.
+ */
+export function generateForestUuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
+    const rand = Math.floor(Math.random() * 16)
+    const value = char === 'x' ? rand : (rand & 0x3) | 0x8
+    return value.toString(16)
+  })
+}
+
+/**
  * Ensure polygon ring coordinates are closed and follow GeoJSON [longitude, latitude] order.
  */
 export function ensureClosedRing(ring) {
@@ -28,10 +43,27 @@ export function ensureClosedRing(ring) {
 }
 
 /**
- * Convert a Mapbox GL Draw feature and calculated metrics into a clean GeoJSON Feature object.
+ * Normalize a GeoJSON Polygon feature so all rings are closed and coordinates
+ * are standardized to 6-decimal [longitude, latitude] order prior to metric calculation.
  */
-export function buildForestGeoJsonFeature(rawFeature, metadata, metrics) {
+export function normalizePolygonFeature(rawFeature) {
   const rings = (rawFeature?.geometry?.coordinates || []).map(ensureClosedRing)
+
+  return {
+    ...rawFeature,
+    type: 'Feature',
+    geometry: {
+      type: 'Polygon',
+      coordinates: rings,
+    },
+  }
+}
+
+/**
+ * Convert a normalized GeoJSON Polygon feature and calculated metrics into a clean Feature object.
+ */
+export function buildForestGeoJsonFeature(normalizedFeature, metadata, metrics) {
+  const rings = (normalizedFeature?.geometry?.coordinates || []).map(ensureClosedRing)
 
   return {
     type: 'Feature',

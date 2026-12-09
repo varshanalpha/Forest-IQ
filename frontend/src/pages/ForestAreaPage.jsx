@@ -1,14 +1,19 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import ForestInfoPanel from '../components/forest/ForestInfoPanel'
+import ForestRegistrationModal from '../components/forest/ForestRegistrationModal'
 import Header from '../components/layout/Header'
 import Sidebar from '../components/layout/Sidebar'
 import ForestMap from '../components/map/ForestMap'
 import { useForestMap } from '../hooks/useForestMap'
+import { useForestRegistration } from '../hooks/useForestRegistration'
 import { usePolygonDrawing } from '../hooks/usePolygonDrawing'
 
 export default function ForestAreaPage() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
   const [isInfoPanelOpen, setIsInfoPanelOpen] = useState(false)
+
+  const infoPanelRef = useRef(null)
+  const registrationCallbacksRef = useRef({})
 
   const {
     containerRef,
@@ -28,6 +33,18 @@ export default function ForestAreaPage() {
     dismissMapError,
   } = useForestMap()
 
+  const handlePolygonUpdatedProxy = useCallback((drawId, record) => {
+    registrationCallbacksRef.current.onPolygonUpdated?.(drawId, record)
+  }, [])
+
+  const handlePolygonsDeletedProxy = useCallback((deletedIds) => {
+    registrationCallbacksRef.current.onPolygonsDeleted?.(deletedIds)
+  }, [])
+
+  const handlePolygonsClearedProxy = useCallback(() => {
+    registrationCallbacksRef.current.onPolygonsCleared?.()
+  }, [])
+
   const {
     drawMode,
     polygons,
@@ -45,8 +62,46 @@ export default function ForestAreaPage() {
     clearAll,
     clearSelection,
     selectPolygon,
+    markPolygonRegistered,
     dismissError: dismissDrawError,
-  } = usePolygonDrawing({ mapRef, isMapReady })
+  } = usePolygonDrawing({
+    mapRef,
+    isMapReady,
+    onPolygonUpdated: handlePolygonUpdatedProxy,
+    onPolygonsDeleted: handlePolygonsDeletedProxy,
+    onPolygonsCleared: handlePolygonsClearedProxy,
+  })
+
+  const {
+    isModalOpen,
+    draftForestId,
+    formValues,
+    fieldErrors,
+    submitError,
+    isSubmitting,
+    registeredByDrawId,
+    selectedRegisteredRecord,
+    lastSubmittedRecord,
+    openModal,
+    closeModal,
+    handleFieldChange,
+    handleFieldBlur,
+    handlePolygonUpdated,
+    handlePolygonsDeleted,
+    handlePolygonsCleared,
+    submitRegistration,
+  } = useForestRegistration({
+    selectedPolygon,
+    markPolygonRegistered,
+  })
+
+  useEffect(() => {
+    registrationCallbacksRef.current = {
+      onPolygonUpdated: handlePolygonUpdated,
+      onPolygonsDeleted: handlePolygonsDeleted,
+      onPolygonsCleared: handlePolygonsCleared,
+    }
+  }, [handlePolygonUpdated, handlePolygonsDeleted, handlePolygonsCleared])
 
   const handleSelectStyle = useCallback(
     (nextStyleId) => {
@@ -111,16 +166,36 @@ export default function ForestAreaPage() {
           </div>
 
           <ForestInfoPanel
+            panelRef={infoPanelRef}
             polygons={polygons}
             selectedPolygon={selectedPolygon}
+            registeredByDrawId={registeredByDrawId}
+            selectedRegisteredRecord={selectedRegisteredRecord}
             isEditing={isEditing}
             isMobileOpen={isInfoPanelOpen}
             onCloseMobile={() => setIsInfoPanelOpen(false)}
             onSelectPolygon={selectPolygon}
             onStartDrawing={startDrawing}
+            onOpenRegistration={openModal}
           />
         </main>
       </div>
+
+      <ForestRegistrationModal
+        isOpen={isModalOpen}
+        selectedPolygon={selectedPolygon}
+        draftForestId={draftForestId}
+        formValues={formValues}
+        fieldErrors={fieldErrors}
+        submitError={submitError}
+        isSubmitting={isSubmitting}
+        lastSubmittedRecord={lastSubmittedRecord}
+        fallbackFocusRef={infoPanelRef}
+        onFieldChange={handleFieldChange}
+        onFieldBlur={handleFieldBlur}
+        onSubmit={submitRegistration}
+        onClose={closeModal}
+      />
     </div>
   )
 }
