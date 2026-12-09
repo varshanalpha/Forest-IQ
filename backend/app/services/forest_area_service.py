@@ -10,6 +10,7 @@ from app.schemas.forest_area import (
     CentroidCoordinates,
     ForestAreaCreate,
     ForestAreaResponse,
+    ForestAreaUpdate,
     GeoJsonPolygonFeature,
 )
 from app.utils.geometry import validate_and_normalize_polygon
@@ -79,6 +80,29 @@ class ForestAreaService:
     def list_forest_areas(db: Session) -> list[ForestAreaResponse]:
         rows = ForestAreaRepository.list_all(db)
         return [ForestAreaService._to_response(row) for row in rows]
+
+    @staticmethod
+    def update_forest_area(
+        db: Session,
+        forest_id: uuid.UUID,
+        payload: ForestAreaUpdate,
+    ) -> ForestAreaResponse | None:
+        """Validate normalized GeoJSON boundary, recalculate PostGIS metrics, and update record."""
+        normalized = validate_and_normalize_polygon(payload.boundary)
+        update_description = "description" in payload.model_fields_set
+
+        updated = ForestAreaRepository.update_by_id(
+            db,
+            forest_id,
+            name=payload.name,
+            description=payload.description,
+            update_description=update_description,
+            wkt_polygon=normalized.wkt,
+            vertex_count=normalized.vertex_count,
+        )
+        if updated is None:
+            return None
+        return ForestAreaService._to_response(updated)
 
     @staticmethod
     def delete_forest_area(db: Session, forest_id: uuid.UUID) -> bool:

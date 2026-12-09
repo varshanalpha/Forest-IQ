@@ -40,6 +40,32 @@ class ForestAreaCreate(BaseModel):
         return trimmed if trimmed else None
 
 
+class ForestAreaUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=150)
+    description: str | None = Field(default=None, max_length=5000)
+    boundary: dict[str, Any]
+
+    @field_validator("name")
+    @classmethod
+    def validate_and_trim_optional_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        trimmed = value.strip()
+        if len(trimmed) < 2:
+            raise ValueError("Forest name must be at least 2 non-whitespace characters.")
+        if len(trimmed) > 150:
+            raise ValueError("Forest name must be 150 characters or fewer.")
+        return trimmed
+
+    @field_validator("description")
+    @classmethod
+    def normalize_optional_description(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        trimmed = value.strip()
+        return trimmed if trimmed else None
+
+
 class ForestAreaResponse(BaseModel):
     id: uuid.UUID
     name: str

@@ -25,6 +25,25 @@ export async function registerForestArea({ name, description, boundary }) {
   return response.data
 }
 
+export async function updateForestArea(forestId, { name, description, boundary }) {
+  ensureApiConfigured()
+  if (!forestId) {
+    throw new Error('Forest area ID is required for updating.')
+  }
+  const payload = { boundary }
+  if (name !== undefined) {
+    payload.name = name
+  }
+  if (description !== undefined) {
+    payload.description = description || null
+  }
+  const response = await apiClient.put(
+    `${FOREST_AREAS_ENDPOINT}/${encodeURIComponent(forestId)}`,
+    payload
+  )
+  return response.data
+}
+
 export async function deleteForestArea(forestId) {
   ensureApiConfigured()
   if (!forestId) {

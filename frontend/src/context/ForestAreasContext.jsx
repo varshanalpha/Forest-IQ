@@ -8,6 +8,7 @@ import { ForestAreasContext } from './forestAreasStore'
 import {
   deleteForestArea,
   fetchForestAreas,
+  updateForestArea,
 } from '../services/forestAreaService'
 
 export function ForestAreasProvider({ children }) {
@@ -15,9 +16,11 @@ export function ForestAreasProvider({ children }) {
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState(null)
   const [deletingIds, setDeletingIds] = useState(() => new Set())
+  const [updatingIds, setUpdatingIds] = useState(() => new Set())
 
   const activeFetchControllerRef = useRef(null)
   const deletingIdsRef = useRef(new Set())
+  const updatingIdsRef = useRef(new Set())
 
   const refreshForestAreas = useCallback(async () => {
     activeFetchControllerRef.current?.abort()
@@ -121,6 +124,35 @@ export function ForestAreasProvider({ children }) {
     }
   }, [])
 
+  const updateRegisteredForest = useCallback(async (forestId, payload) => {
+    if (!forestId) {
+      throw new Error('Forest area ID is required.')
+    }
+    if (updatingIdsRef.current.has(forestId)) {
+      throw new Error('Saving changes for this forest area is already in progress.')
+    }
+
+    updatingIdsRef.current.add(forestId)
+    setUpdatingIds(new Set(updatingIdsRef.current))
+
+    try {
+      const updatedRecord = await updateForestArea(forestId, payload)
+      setRegisteredForests((prev) => {
+        const exists = prev.some((record) => record.id === updatedRecord.id)
+        if (!exists) {
+          return [updatedRecord, ...prev]
+        }
+        return prev.map((record) =>
+          record.id === updatedRecord.id ? updatedRecord : record
+        )
+      })
+      return updatedRecord
+    } finally {
+      updatingIdsRef.current.delete(forestId)
+      setUpdatingIds(new Set(updatingIdsRef.current))
+    }
+  }, [])
+
   return (
     <ForestAreasContext.Provider
       value={{
@@ -128,8 +160,10 @@ export function ForestAreasProvider({ children }) {
         isLoading,
         loadError,
         deletingIds,
+        updatingIds,
         refreshForestAreas,
         addRegisteredForest,
+        updateRegisteredForest,
         removeRegisteredForest,
       }}
     >

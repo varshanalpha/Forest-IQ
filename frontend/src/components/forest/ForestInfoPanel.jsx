@@ -1,9 +1,14 @@
 import {
+  AlertCircle,
   BookmarkCheck,
+  Check,
   CheckCircle2,
   Crosshair,
   Layers,
+  Loader2,
+  Lock,
   MapPin,
+  Pencil,
   Pentagon,
   Save,
   SquareDashed,
@@ -21,15 +26,27 @@ export default function ForestInfoPanel({
   panelRef,
   selectedPolygon,
   selectedRegisteredRecord,
-  isEditing,
+  isEditingDraft,
+  isEditingSaved,
+  editingSavedForest,
+  editSaveError,
+  isSavingEdit,
+  updateSuccessMessage,
   isLoadingSaved,
   loadError,
   isMobileOpen,
+  isMapReady = true,
   onCloseMobile,
   onStartDrawing,
   onOpenRegistration,
+  onEnterEditMode,
+  onEditFieldChange,
+  onSaveEdit,
+  onCancelEdit,
+  onDismissUpdateSuccess,
 }) {
   const isRegistered = Boolean(selectedRegisteredRecord)
+  const isAnyEditing = isEditingDraft || isEditingSaved
 
   return (
     <aside
@@ -77,11 +94,32 @@ export default function ForestInfoPanel({
         </div>
       )}
 
+      {updateSuccessMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-[#EAF7EC] px-3 py-2 text-xs font-semibold text-[#15612B]"
+        >
+          <div className="flex items-center gap-1.5">
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{updateSuccessMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={onDismissUpdateSuccess}
+            aria-label="Dismiss update notification"
+            className="rounded p-0.5 text-[#15612B]/70 hover:bg-emerald-200/50 hover:text-[#15612B]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {selectedPolygon ? (
         <div className="mt-4 flex flex-1 flex-col">
           <div className="flex items-center justify-between gap-2 py-1">
             <span className="text-xs font-medium text-slate-500">Polygon ID</span>
-            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-mono font-semibold text-slate-800">
+            <span className="max-w-[180px] truncate rounded-md bg-slate-100 px-2 py-0.5 text-xs font-mono font-semibold text-slate-800">
               {selectedPolygon.id}
             </span>
           </div>
@@ -90,40 +128,94 @@ export default function ForestInfoPanel({
             <span className="text-xs font-medium text-slate-500">Boundary Status</span>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-                isEditing || isRegistered
-                  ? 'border-emerald-200 bg-[#EAF7EC] text-[#15612B]'
-                  : 'border-amber-200/80 bg-amber-50 text-amber-800'
+                isEditingSaved
+                  ? 'border-amber-200/80 bg-amber-50 text-amber-800'
+                  : isAnyEditing || isRegistered
+                    ? 'border-emerald-200 bg-[#EAF7EC] text-[#15612B]'
+                    : 'border-amber-200/80 bg-amber-50 text-amber-800'
               }`}
             >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  isEditing || isRegistered ? 'bg-emerald-500' : 'bg-amber-400'
-                }`}
-                aria-hidden="true"
-              />
-              {isEditing
-                ? 'Editing vertices'
-                : isRegistered
-                  ? 'Registered'
-                  : selectedPolygon.status}
+              {isRegistered && !isEditingSaved ? (
+                <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+              ) : (
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    isEditingDraft ? 'bg-emerald-500' : 'bg-amber-400'
+                  }`}
+                  aria-hidden="true"
+                />
+              )}
+              {isEditingSaved
+                ? 'Editing boundary'
+                : isEditingDraft
+                  ? 'Editing vertices'
+                  : isRegistered
+                    ? 'Registered'
+                    : selectedPolygon.status}
             </span>
           </div>
 
-          {selectedRegisteredRecord && (
-            <div className="mt-3 rounded-xl border border-emerald-200/80 bg-[#EAF7EC]/70 p-3">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#15612B]">
-                <BookmarkCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">{selectedRegisteredRecord.name}</span>
+          {isEditingSaved && editingSavedForest ? (
+            <div className="mt-3 space-y-2.5 rounded-xl border border-emerald-200 bg-[#EAF7EC]/40 p-3">
+              <div>
+                <label
+                  htmlFor="edit-forest-name"
+                  className="block text-[11px] font-semibold text-slate-700"
+                >
+                  Forest Name <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  id="edit-forest-name"
+                  type="text"
+                  value={editingSavedForest.name}
+                  disabled={isSavingEdit}
+                  maxLength={150}
+                  onChange={(e) => onEditFieldChange('name', e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-[#15612B] focus:ring-2 focus:ring-emerald-500/20 focus:outline-none disabled:bg-slate-100"
+                />
+                {editingSavedForest.fieldErrors?.name && (
+                  <p className="mt-1 text-[11px] font-medium text-rose-600">
+                    {editingSavedForest.fieldErrors.name}
+                  </p>
+                )}
               </div>
-              {selectedRegisteredRecord.description && (
-                <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                  {selectedRegisteredRecord.description}
-                </p>
-              )}
-              <p className="mt-1.5 truncate font-mono text-[11px] text-slate-500">
-                ID: {selectedRegisteredRecord.id}
-              </p>
+
+              <div>
+                <label
+                  htmlFor="edit-forest-description"
+                  className="block text-[11px] font-semibold text-slate-700"
+                >
+                  Description
+                </label>
+                <textarea
+                  id="edit-forest-description"
+                  rows={2}
+                  value={editingSavedForest.description}
+                  disabled={isSavingEdit}
+                  maxLength={5000}
+                  onChange={(e) => onEditFieldChange('description', e.target.value)}
+                  placeholder="Optional boundary notes..."
+                  className="mt-1 w-full resize-none rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-[#15612B] focus:ring-2 focus:ring-emerald-500/20 focus:outline-none disabled:bg-slate-100"
+                />
+              </div>
             </div>
+          ) : (
+            selectedRegisteredRecord && (
+              <div className="mt-3 rounded-xl border border-emerald-200/80 bg-[#EAF7EC]/70 p-3">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#15612B]">
+                  <BookmarkCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{selectedRegisteredRecord.name}</span>
+                </div>
+                {selectedRegisteredRecord.description && (
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                    {selectedRegisteredRecord.description}
+                  </p>
+                )}
+                <p className="mt-1.5 truncate font-mono text-[11px] text-slate-500">
+                  ID: {selectedRegisteredRecord.id}
+                </p>
+              </div>
+            )
           )}
 
           <div className="mt-3 divide-y divide-slate-100 border-t border-slate-100">
@@ -182,27 +274,80 @@ export default function ForestInfoPanel({
 
           <GeoJSONViewer feature={selectedPolygon.feature} />
 
-          <div className="mt-4 border-t border-slate-100 pt-4">
-            {isRegistered ? (
-              <div
-                aria-label="Forest area registered"
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-[#EAF7EC] px-4 py-2.5 text-sm font-semibold text-[#15612B]"
-              >
-                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Forest Area Registered</span>
-              </div>
+          <div className="mt-4 space-y-2.5 border-t border-slate-100 pt-4">
+            {isEditingSaved ? (
+              <>
+                {editSaveError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
+                  >
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" aria-hidden="true" />
+                    <span>{editSaveError}</span>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={onSaveEdit}
+                  disabled={isSavingEdit}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#15612B] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#114e22] focus:ring-2 focus:ring-emerald-500/40 focus:outline-none disabled:cursor-not-allowed disabled:opacity-65"
+                >
+                  {isSavingEdit ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      <span>Saving Changes...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>Save Changes</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onCancelEdit}
+                  disabled={isSavingEdit}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Cancel Editing</span>
+                </button>
+              </>
+            ) : isRegistered ? (
+              <>
+                <div
+                  aria-label="Forest area registered"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-[#EAF7EC] px-4 py-2.5 text-sm font-semibold text-[#15612B]"
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Forest Area Registered</span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onEnterEditMode}
+                  disabled={!isMapReady}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#15612B] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#114e22] focus:ring-2 focus:ring-emerald-500/40 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Pencil className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Edit Forest Area</span>
+                </button>
+              </>
             ) : (
               <>
                 <button
                   type="button"
                   onClick={onOpenRegistration}
-                  disabled={isEditing}
+                  disabled={isEditingDraft}
                   className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#15612B] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#114e22] focus:ring-2 focus:ring-emerald-500/40 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <Save className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>Save Forest Area</span>
                 </button>
-                {isEditing && (
+                {isEditingDraft && (
                   <p className="mt-1.5 text-center text-[11px] text-slate-500">
                     Finish vertex editing before saving this boundary.
                   </p>

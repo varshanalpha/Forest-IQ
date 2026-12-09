@@ -1,6 +1,7 @@
 import json
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -153,3 +154,71 @@ class ForestAreaRepository:
             raise
 
         return True
+
+    @staticmethod
+    def update_by_id(
+        db: Session,
+        forest_id: uuid.UUID,
+        *,
+        name: str | None,
+        description: str | None,
+        update_description: bool,
+        wkt_polygon: str,
+        vertex_count: int,
+    ) -> ForestAreaRecordRow | None:
+        """Update an existing forest boundary, recalculated spatial metrics, and metadata."""
+        forest_area = db.execute(
+            select(ForestArea).where(ForestArea.id == forest_id)
+        ).scalar_one_or_none()
+
+        if forest_area is None:
+            return None
+
+        (
+            area_hectares,
+            area_sq_km,
+            centroid_lng,
+            centroid_lat,
+            area_sq_meters,
+        ) = ForestAreaRepository.calculate_spatial_metrics(db, wkt_polygon)
+
+        if area_sq_meters < 1.0:
+            raise ValueError("Polygon area must be at least 1 square metre.")
+
+        boundary_element = WKTElement(wkt_polygon, srid=4326)
+        centroid_wkt = f"POINT({round(centroid_lng, 6)} {round(centroid_lat, 6)})"
+        centroid_element = WKTElement(centroid_wkt, srid=4326)
+
+        if name is not None:
+            forest_area.name = name
+        if update_description:
+            forest_area.description = description
+        forest_area.boundary = boundary_element
+        forest_area.area_hectares = area_hectares
+        forest_area.area_sq_km = area_sq_km
+        forest_area.centroid = centroid_element
+        forest_area.vertex_count = vertex_count
+        forest_area.updated_at = datetime.now(timezone.utc)
+
+        try:
+            db.commit()
+            db.refresh(forest_area)
+        except SQLAlchemyError:
+            db.rollback()
+            raise
+
+        row = db.execute(
+            select(
+                ForestArea,
+                func.ST_AsGeoJSON(ForestArea.boundary).label("boundary_geojson"),
+                func.ST_X(ForestArea.centroid).label("centroid_lng"),
+                func.ST_Y(ForestArea.centroid).label("centroid_lat"),
+            ).where(ForestArea.id == forest_area.id)
+        ).one()
+
+        return ForestAreaRecordRow(
+            model=row.ForestArea,
+            boundary_geometry=json.loads(row.boundary_geojson),
+            centroid_longitude=float(row.centroid_lng),
+            centroid_latitude=float(row.centroid_lat),
+        )

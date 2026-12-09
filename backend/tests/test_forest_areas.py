@@ -240,3 +240,162 @@ def test_delete_forest_area_repository_commits_and_rolls_back_on_error():
     empty_db.execute.return_value.scalar_one_or_none.return_value = None
     assert ForestAreaRepository.delete_by_id(empty_db, target_id) is False
     empty_db.delete.assert_not_called()
+
+
+def test_update_forest_area_endpoint_responses(monkeypatch):
+    from unittest.mock import MagicMock
+
+    target_id = uuid.uuid4()
+    missing_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+    updated_model = ForestArea(
+        id=target_id,
+        name="Updated Reserve",
+        description="Expanded northern boundary",
+        area_hectares=Decimal("246.1814"),
+        area_sq_km=Decimal("2.461814"),
+        vertex_count=4,
+        status="registered",
+        created_at=now,
+        updated_at=now,
+    )
+    updated_row = ForestAreaRecordRow(
+        model=updated_model,
+        boundary_geometry={
+            "type": "Polygon",
+            "coordinates": [[[0, 0], [0.02, 0], [0.02, 0.01], [0, 0.01], [0, 0]]],
+        },
+        centroid_longitude=0.01,
+        centroid_latitude=0.005,
+    )
+
+    captured_calls = []
+
+    def fake_update_by_id(db, forest_id, **kwargs):
+        captured_calls.append((forest_id, kwargs))
+        if forest_id == target_id:
+            return updated_row
+        return None
+
+    monkeypatch.setattr(
+        "app.repositories.forest_area_repository.ForestAreaRepository.update_by_id",
+        fake_update_by_id,
+    )
+
+    valid_polygon = {
+        "type": "Feature",
+        "geometry": {
+            "type": "Polygon",
+            "coordinates": [[[0, 0], [0.02, 0], [0.02, 0.01], [0, 0.01], [0, 0]]],
+        },
+    }
+
+    app.dependency_overrides[get_db] = lambda: MagicMock()
+    try:
+        with TestClient(app) as client:
+            # Valid full update
+            res_ok = client.put(
+                f"/api/forest-areas/{target_id}",
+                json={
+                    "name": "  Updated Reserve  ",
+                    "description": "  Expanded northern boundary  ",
+                    "boundary": valid_polygon,
+                },
+            )
+            assert res_ok.status_code == 200
+            body = res_ok.json()
+            assert body["id"] == str(target_id)
+            assert body["name"] == "Updated Reserve"
+            assert body["description"] == "Expanded northern boundary"
+            assert body["area_hectares"] == 246.1814
+            assert body["vertex_count"] == 4
+            assert captured_calls[-1][1]["name"] == "Updated Reserve"
+            assert captured_calls[-1][1]["update_description"] is True
+
+            # Geometry-only update preserves omitted name/description
+            res_geom_only = client.put(
+                f"/api/forest-areas/{target_id}",
+                json={"boundary": valid_polygon},
+            )
+            assert res_geom_only.status_code == 200
+            assert captured_calls[-1][1]["name"] is None
+            assert captured_calls[-1][1]["update_description"] is False
+
+            # Missing record -> 404
+            res_not_found = client.put(
+                f"/api/forest-areas/{missing_id}",
+                json={"boundary": valid_polygon},
+            )
+            assert res_not_found.status_code == 404
+
+            # Invalid UUID -> 422
+            res_invalid_uuid = client.put(
+                "/api/forest-areas/bad-uuid",
+                json={"boundary": valid_polygon},
+            )
+            assert res_invalid_uuid.status_code == 422
+
+            # Invalid bowtie polygon -> 422
+            res_bad_geom = client.put(
+                f"/api/forest-areas/{target_id}",
+                json={
+                    "boundary": {
+                        "type": "Feature",
+                        "geometry": {
+                            "type": "Polygon",
+                            "coordinates": [[[0, 0], [2, 2], [2, 0], [0, 2], [0, 0]]],
+                        },
+                    }
+                },
+            )
+            assert res_bad_geom.status_code == 422
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_update_forest_area_repository_commits_and_rolls_back_on_error(monkeypatch):
+    from unittest.mock import MagicMock
+    from sqlalchemy.exc import SQLAlchemyError
+
+    target_id = uuid.uuid4()
+    record = ForestArea(
+        id=target_id,
+        name="Original Name",
+        description="Original Desc",
+    )
+
+    monkeypatch.setattr(
+        "app.repositories.forest_area_repository.ForestAreaRepository.calculate_spatial_metrics",
+        lambda db, wkt: (Decimal("123.0"), Decimal("1.23"), 0.005, 0.005, 1230000.0),
+    )
+
+    failing_db = MagicMock()
+    failing_db.execute.return_value.scalar_one_or_none.return_value = record
+    failing_db.commit.side_effect = SQLAlchemyError("Simulated update failure")
+
+    with pytest.raises(SQLAlchemyError):
+        ForestAreaRepository.update_by_id(
+            failing_db,
+            target_id,
+            name="Changed",
+            description=None,
+            update_description=True,
+            wkt_polygon="POLYGON ((0 0, 0.01 0, 0.01 0.01, 0 0.01, 0 0))",
+            vertex_count=4,
+        )
+    failing_db.rollback.assert_called_once()
+
+    missing_db = MagicMock()
+    missing_db.execute.return_value.scalar_one_or_none.return_value = None
+    assert (
+        ForestAreaRepository.update_by_id(
+            missing_db,
+            target_id,
+            name=None,
+            description=None,
+            update_description=False,
+            wkt_polygon="POLYGON ((0 0, 0.01 0, 0.01 0.01, 0 0.01, 0 0))",
+            vertex_count=4,
+        )
+        is None
+    )

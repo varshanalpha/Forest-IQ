@@ -19,76 +19,29 @@ function configureDrawClassesForMapLibre() {
   MapboxDraw.constants.classes.ATTRIBUTION = 'maplibregl-ctrl-attrib'
 }
 
-function recordFromSavedApiResponse(savedRecord) {
-  const geometry = savedRecord.boundary?.geometry
-  const feature = {
-    type: 'Feature',
-    id: savedRecord.id,
-    properties: savedRecord.boundary?.properties || {
-      forest_id: savedRecord.id,
-      name: savedRecord.name,
-      description: savedRecord.description,
-      status: savedRecord.status,
-      area_hectares: savedRecord.area_hectares,
-      area_sq_km: savedRecord.area_sq_km,
-      vertex_count: savedRecord.vertex_count,
-      centroid: [
-        savedRecord.centroid.longitude,
-        savedRecord.centroid.latitude,
-      ],
-      created_at: savedRecord.created_at,
-      updated_at: savedRecord.updated_at,
-    },
-    geometry,
-  }
-
-  return {
-    drawId: savedRecord.id,
-    id: savedRecord.id,
-    status: 'Registered',
-    createdAt: savedRecord.created_at,
-    updatedAt: savedRecord.updated_at,
-    metrics: {
-      areaSqMeters: Number(savedRecord.area_hectares) * 10_000,
-      areaHectares: Number(savedRecord.area_hectares),
-      areaSqKm: Number(savedRecord.area_sq_km),
-      vertexCount: Number(savedRecord.vertex_count),
-      centroid: {
-        lat: Number(savedRecord.centroid.latitude),
-        lng: Number(savedRecord.centroid.longitude),
-      },
-    },
-    feature,
-  }
-}
-
 export function usePolygonDrawing({
   mapRef,
   isMapReady,
-  savedRecords = [],
-  onPolygonUpdated,
-  onPolygonsDeleted,
-  onPolygonsCleared,
+  onEditingSavedUpdated,
+  onDraftSelected,
 }) {
   const drawRef = useRef(null)
   const metadataMapRef = useRef(new Map())
   const lastValidFeatureMapRef = useRef(new Map())
   const styleSnapshotRef = useRef(null)
-  const hydratedIdsRef = useRef(new Set())
+  const editingSavedIdRef = useRef(null)
+  const savedFeatureSnapshotRef = useRef(null)
 
-  const onPolygonUpdatedRef = useRef(onPolygonUpdated)
-  const onPolygonsDeletedRef = useRef(onPolygonsDeleted)
-  const onPolygonsClearedRef = useRef(onPolygonsCleared)
+  const onEditingSavedUpdatedRef = useRef(onEditingSavedUpdated)
+  const onDraftSelectedRef = useRef(onDraftSelected)
 
   useEffect(() => {
-    onPolygonUpdatedRef.current = onPolygonUpdated
-    onPolygonsDeletedRef.current = onPolygonsDeleted
-    onPolygonsClearedRef.current = onPolygonsCleared
-  }, [onPolygonUpdated, onPolygonsDeleted, onPolygonsCleared])
+    onEditingSavedUpdatedRef.current = onEditingSavedUpdated
+    onDraftSelectedRef.current = onDraftSelected
+  }, [onDraftSelected, onEditingSavedUpdated])
 
   const [drawMode, setDrawMode] = useState(DRAW_MODES.SIMPLE_SELECT)
-  const [localPolygons, setLocalPolygons] = useState([])
-  const [dismissedSavedIds, setDismissedSavedIds] = useState(() => new Set())
+  const [draftPolygons, setDraftPolygons] = useState([])
   const [selectedDrawId, setSelectedDrawId] = useState(null)
   const [validationError, setValidationError] = useState(null)
 
@@ -128,7 +81,7 @@ export function usePolygonDrawing({
       feature: geoJsonFeature,
     }
 
-    setLocalPolygons((prev) => {
+    setDraftPolygons((prev) => {
       const index = prev.findIndex((item) => item.drawId === drawId)
       if (index === -1) {
         return [...prev, record]
@@ -149,7 +102,6 @@ export function usePolygonDrawing({
 
     const metadataMap = metadataMapRef.current
     const lastValidFeatureMap = lastValidFeatureMapRef.current
-    const hydratedIds = hydratedIdsRef.current
 
     configureDrawClassesForMapLibre()
 
@@ -165,6 +117,11 @@ export function usePolygonDrawing({
     const handleCreate = (event) => {
       const createdFeatures = event?.features || []
       for (const rawFeature of createdFeatures) {
+        if (editingSavedIdRef.current) {
+          draw.delete(rawFeature.id)
+          continue
+        }
+
         const normalized = normalizePolygonFeature(rawFeature)
         const validation = validatePolygonGeometry(normalized)
         if (!validation.isValid) {
@@ -177,6 +134,7 @@ export function usePolygonDrawing({
         setValidationError(null)
         upsertPolygonRecord(normalized, 'Draft boundary')
         setSelectedDrawId(rawFeature.id)
+        onDraftSelectedRef.current?.(rawFeature.id)
       }
     }
 
@@ -185,6 +143,33 @@ export function usePolygonDrawing({
       for (const rawFeature of updatedFeatures) {
         const normalized = normalizePolygonFeature(rawFeature)
         const validation = validatePolygonGeometry(normalized)
+
+        if (rawFeature.id === editingSavedIdRef.current) {
+          if (!validation.isValid) {
+            setValidationError(validation.error)
+            const previousValid = lastValidFeatureMapRef.current.get(rawFeature.id)
+            if (previousValid) {
+              draw.add(previousValid)
+            }
+            continue
+          }
+
+          draw.add(normalized)
+          setValidationError(null)
+          lastValidFeatureMapRef.current.set(rawFeature.id, structuredClone(normalized))
+
+          const meta = metadataMapRef.current.get(rawFeature.id) || {
+            id: rawFeature.id,
+            status: 'Editing boundary',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          }
+          const metrics = calculatePolygonMetrics(normalized)
+          const updatedFeature = buildForestGeoJsonFeature(normalized, meta, metrics)
+          onEditingSavedUpdatedRef.current?.(rawFeature.id, updatedFeature, metrics)
+          continue
+        }
+
         if (!validation.isValid) {
           setValidationError(validation.error)
           const previousValid = lastValidFeatureMapRef.current.get(rawFeature.id)
@@ -196,16 +181,7 @@ export function usePolygonDrawing({
 
         draw.add(normalized)
         setValidationError(null)
-
-        const existingMeta = metadataMapRef.current.get(rawFeature.id)
-        const wasRegistered = existingMeta?.status === 'Registered'
-        const updatedRecord = upsertPolygonRecord(
-          normalized,
-          wasRegistered ? 'Draft boundary' : undefined
-        )
-        if (wasRegistered) {
-          onPolygonUpdatedRef.current?.(rawFeature.id, updatedRecord)
-        }
+        upsertPolygonRecord(normalized, 'Draft boundary')
       }
     }
 
@@ -213,34 +189,66 @@ export function usePolygonDrawing({
       const deletedIds = new Set((event?.features || []).map((f) => f.id))
       if (deletedIds.size === 0) return
 
+      // Prevent accidental whole-polygon deletion while editing a saved forest via keyboard Delete
+      if (editingSavedIdRef.current && deletedIds.has(editingSavedIdRef.current)) {
+        const savedId = editingSavedIdRef.current
+        const fallbackFeature =
+          lastValidFeatureMapRef.current.get(savedId) || savedFeatureSnapshotRef.current
+        if (fallbackFeature) {
+          draw.add(fallbackFeature)
+          draw.changeMode(DRAW_MODES.DIRECT_SELECT, { featureId: savedId })
+          setDrawMode(DRAW_MODES.DIRECT_SELECT)
+          setValidationError(
+            'A forest polygon requires at least 3 distinct vertices. Use Cancel Editing to discard changes.'
+          )
+        }
+        return
+      }
+
       for (const id of deletedIds) {
         metadataMapRef.current.delete(id)
         lastValidFeatureMapRef.current.delete(id)
-        hydratedIdsRef.current.delete(id)
       }
 
-      setLocalPolygons((prev) => prev.filter((item) => !deletedIds.has(item.drawId)))
-      setDismissedSavedIds((prev) => {
-        const next = new Set(prev)
-        for (const id of deletedIds) next.add(id)
-        return next
-      })
+      setDraftPolygons((prev) => prev.filter((item) => !deletedIds.has(item.drawId)))
       setSelectedDrawId((prevSelected) =>
         prevSelected && deletedIds.has(prevSelected) ? null : prevSelected
       )
-      onPolygonsDeletedRef.current?.(deletedIds)
     }
 
     const handleSelectionChange = (event) => {
+      if (editingSavedIdRef.current) return
       const selectedFeatures = event?.features || []
       const nextSelectedId = selectedFeatures[0]?.id ?? null
       setSelectedDrawId(nextSelectedId)
+      if (nextSelectedId) {
+        onDraftSelectedRef.current?.(nextSelectedId)
+      }
     }
 
     const handleModeChange = (event) => {
-      if (event?.mode) {
-        setDrawMode(event.mode)
+      const nextMode = event?.mode
+      if (!nextMode) return
+
+      // Keep saved-forest Edit Mode locked onto direct_select of the target polygon
+      if (editingSavedIdRef.current && nextMode !== DRAW_MODES.DIRECT_SELECT) {
+        const activeSavedId = editingSavedIdRef.current
+        window.requestAnimationFrame(() => {
+          if (
+            drawRef.current &&
+            editingSavedIdRef.current === activeSavedId &&
+            drawRef.current.get(activeSavedId)
+          ) {
+            drawRef.current.changeMode(DRAW_MODES.DIRECT_SELECT, {
+              featureId: activeSavedId,
+            })
+            setDrawMode(DRAW_MODES.DIRECT_SELECT)
+          }
+        })
+        return
       }
+
+      setDrawMode(nextMode)
     }
 
     map.on('draw.create', handleCreate)
@@ -260,86 +268,12 @@ export function usePolygonDrawing({
         map.removeControl(draw)
       }
       drawRef.current = null
+      editingSavedIdRef.current = null
+      savedFeatureSnapshotRef.current = null
       metadataMap.clear()
       lastValidFeatureMap.clear()
-      hydratedIds.clear()
     }
   }, [isMapReady, mapRef, upsertPolygonRecord])
-
-  // Sync persisted forest polygons from GET /api/forest-areas into MapboxDraw once ready
-  useEffect(() => {
-    const draw = drawRef.current
-    if (!isMapReady || !draw || !Array.isArray(savedRecords)) {
-      return
-    }
-
-    const activeSavedIds = new Set(
-      savedRecords.map((item) => item?.id).filter(Boolean)
-    )
-    const deletedHydratedIds = []
-
-    for (const existingId of hydratedIdsRef.current) {
-      const meta = metadataMapRef.current.get(existingId)
-      if (!activeSavedIds.has(existingId) && meta?.status === 'Registered') {
-        draw.delete(existingId)
-        metadataMapRef.current.delete(existingId)
-        lastValidFeatureMapRef.current.delete(existingId)
-        hydratedIdsRef.current.delete(existingId)
-        deletedHydratedIds.push(existingId)
-      }
-    }
-
-    let rafId = null
-    if (deletedHydratedIds.length > 0) {
-      rafId = window.requestAnimationFrame(() => {
-        setSelectedDrawId((prev) =>
-          prev && deletedHydratedIds.includes(prev) ? null : prev
-        )
-      })
-    }
-
-    for (const saved of savedRecords) {
-      if (
-        !saved?.id ||
-        hydratedIdsRef.current.has(saved.id) ||
-        dismissedSavedIds.has(saved.id)
-      ) {
-        continue
-      }
-      if (!saved.boundary?.geometry || saved.boundary.geometry.type !== 'Polygon') {
-        continue
-      }
-
-      hydratedIdsRef.current.add(saved.id)
-
-      metadataMapRef.current.set(saved.id, {
-        id: saved.id,
-        status: 'Registered',
-        createdAt: saved.created_at,
-        updatedAt: saved.updated_at,
-      })
-
-      lastValidFeatureMapRef.current.set(saved.id, {
-        type: 'Feature',
-        id: saved.id,
-        properties: {},
-        geometry: structuredClone(saved.boundary.geometry),
-      })
-
-      draw.add({
-        type: 'Feature',
-        id: saved.id,
-        properties: {},
-        geometry: structuredClone(saved.boundary.geometry),
-      })
-    }
-
-    return () => {
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId)
-      }
-    }
-  }, [dismissedSavedIds, isMapReady, savedRecords])
 
   const prepareForStyleChange = useCallback(() => {
     const map = mapRef.current
@@ -350,6 +284,7 @@ export function usePolygonDrawing({
       featureCollection: draw.getAll(),
       mode: draw.getMode(),
       selectedIds: draw.getSelectedIds(),
+      editingSavedId: editingSavedIdRef.current,
     }
 
     if (map.hasControl(draw)) {
@@ -379,7 +314,12 @@ export function usePolygonDrawing({
       }
     }
 
-    if (snapshot?.mode === DRAW_MODES.DIRECT_SELECT && snapshot.selectedIds?.[0]) {
+    if (snapshot?.editingSavedId) {
+      draw.changeMode(DRAW_MODES.DIRECT_SELECT, {
+        featureId: snapshot.editingSavedId,
+      })
+      setDrawMode(DRAW_MODES.DIRECT_SELECT)
+    } else if (snapshot?.mode === DRAW_MODES.DIRECT_SELECT && snapshot.selectedIds?.[0]) {
       draw.changeMode(DRAW_MODES.DIRECT_SELECT, {
         featureId: snapshot.selectedIds[0],
       })
@@ -402,32 +342,17 @@ export function usePolygonDrawing({
 
   const startDrawing = useCallback(() => {
     const draw = drawRef.current
-    if (!draw) return
+    if (!draw || editingSavedIdRef.current) return
     setValidationError(null)
     draw.changeMode(DRAW_MODES.DRAW_POLYGON)
     setDrawMode(DRAW_MODES.DRAW_POLYGON)
   }, [])
 
-  const polygons = useMemo(() => {
-    const localIds = new Set(localPolygons.map((item) => item.drawId))
-    const savedItems = (savedRecords || [])
-      .filter(
-        (saved) =>
-          saved?.id &&
-          !localIds.has(saved.id) &&
-          !dismissedSavedIds.has(saved.id) &&
-          saved.boundary?.geometry?.type === 'Polygon'
-      )
-      .map(recordFromSavedApiResponse)
-
-    return [...localPolygons, ...savedItems]
-  }, [dismissedSavedIds, localPolygons, savedRecords])
-
   const startEditing = useCallback(() => {
     const draw = drawRef.current
-    if (!draw) return
+    if (!draw || editingSavedIdRef.current) return
 
-    const targetId = selectedDrawId || polygons[0]?.drawId
+    const targetId = selectedDrawId || draftPolygons[0]?.drawId
     if (!targetId) {
       setValidationError('Draw a forest polygon first before editing vertices.')
       return
@@ -437,11 +362,11 @@ export function usePolygonDrawing({
     setSelectedDrawId(targetId)
     draw.changeMode(DRAW_MODES.DIRECT_SELECT, { featureId: targetId })
     setDrawMode(DRAW_MODES.DIRECT_SELECT)
-  }, [polygons, selectedDrawId])
+  }, [draftPolygons, selectedDrawId])
 
   const exitDrawingMode = useCallback(() => {
     const draw = drawRef.current
-    if (!draw) return
+    if (!draw || editingSavedIdRef.current) return
 
     if (selectedDrawId && drawMode === DRAW_MODES.DIRECT_SELECT) {
       draw.changeMode(DRAW_MODES.SIMPLE_SELECT, { featureIds: [selectedDrawId] })
@@ -452,6 +377,7 @@ export function usePolygonDrawing({
   }, [drawMode, selectedDrawId])
 
   const toggleDrawingMode = useCallback(() => {
+    if (editingSavedIdRef.current) return
     if (drawMode === DRAW_MODES.DRAW_POLYGON) {
       exitDrawingMode()
     } else {
@@ -461,120 +387,146 @@ export function usePolygonDrawing({
 
   const deleteSelected = useCallback(() => {
     const draw = drawRef.current
-    if (!draw || !selectedDrawId) return
+    if (!draw || !selectedDrawId || editingSavedIdRef.current) return
 
     const deletedId = selectedDrawId
     draw.delete(deletedId)
     metadataMapRef.current.delete(deletedId)
     lastValidFeatureMapRef.current.delete(deletedId)
-    hydratedIdsRef.current.delete(deletedId)
 
-    setLocalPolygons((prev) => prev.filter((item) => item.drawId !== deletedId))
-    setDismissedSavedIds((prev) => {
-      const next = new Set(prev)
-      next.add(deletedId)
-      return next
-    })
+    setDraftPolygons((prev) => prev.filter((item) => item.drawId !== deletedId))
     setSelectedDrawId(null)
     setValidationError(null)
     draw.changeMode(DRAW_MODES.SIMPLE_SELECT)
     setDrawMode(DRAW_MODES.SIMPLE_SELECT)
-    onPolygonsDeletedRef.current?.(new Set([deletedId]))
   }, [selectedDrawId])
 
   const clearAll = useCallback(() => {
     const draw = drawRef.current
-    if (!draw) return
+    if (!draw || editingSavedIdRef.current) return
 
     draw.deleteAll()
     metadataMapRef.current.clear()
     lastValidFeatureMapRef.current.clear()
-    hydratedIdsRef.current.clear()
 
-    setLocalPolygons([])
-    setDismissedSavedIds(
-      new Set((savedRecords || []).map((item) => item?.id).filter(Boolean))
-    )
+    setDraftPolygons([])
     setSelectedDrawId(null)
     setValidationError(null)
     draw.changeMode(DRAW_MODES.SIMPLE_SELECT)
     setDrawMode(DRAW_MODES.SIMPLE_SELECT)
-    onPolygonsClearedRef.current?.()
-  }, [savedRecords])
+  }, [])
 
   const clearSelection = useCallback(() => {
     const draw = drawRef.current
-    if (!draw) return
+    if (!draw || editingSavedIdRef.current) return
 
     draw.changeMode(DRAW_MODES.SIMPLE_SELECT, { featureIds: [] })
     setSelectedDrawId(null)
     setDrawMode(DRAW_MODES.SIMPLE_SELECT)
   }, [])
 
-  const selectPolygon = useCallback((drawId) => {
-    const draw = drawRef.current
-    if (!draw || !drawId) return
+  const markPolygonRegistered = useCallback((oldDrawId) => {
+    if (!oldDrawId) return
 
-    setValidationError(null)
-    setSelectedDrawId(drawId)
-    draw.changeMode(DRAW_MODES.SIMPLE_SELECT, { featureIds: [drawId] })
+    const draw = drawRef.current
+    metadataMapRef.current.delete(oldDrawId)
+    lastValidFeatureMapRef.current.delete(oldDrawId)
+
+    if (draw) {
+      draw.delete(oldDrawId)
+      draw.changeMode(DRAW_MODES.SIMPLE_SELECT)
+    }
+
     setDrawMode(DRAW_MODES.SIMPLE_SELECT)
+    setSelectedDrawId(null)
+    setDraftPolygons((prev) => prev.filter((item) => item.drawId !== oldDrawId))
   }, [])
 
-  const markPolygonRegistered = useCallback((oldDrawId, savedRecord) => {
-    if (!oldDrawId || !savedRecord?.id) return
-
+  const beginSavedForestEdit = useCallback((savedRecord) => {
     const draw = drawRef.current
-    const newId = savedRecord.id
-    const persistedRecord = recordFromSavedApiResponse(savedRecord)
+    if (!draw || !savedRecord?.id || !savedRecord.boundary?.geometry) {
+      return null
+    }
 
-    hydratedIdsRef.current.add(newId)
-    metadataMapRef.current.delete(oldDrawId)
-    metadataMapRef.current.set(newId, {
-      id: newId,
-      status: 'Registered',
-      createdAt: savedRecord.created_at,
-      updatedAt: savedRecord.updated_at,
-    })
-
-    lastValidFeatureMapRef.current.delete(oldDrawId)
-    lastValidFeatureMapRef.current.set(newId, {
+    const forestId = savedRecord.id
+    const normalizedFeature = normalizePolygonFeature({
       type: 'Feature',
-      id: newId,
+      id: forestId,
       properties: {},
       geometry: structuredClone(savedRecord.boundary.geometry),
     })
 
-    if (draw) {
-      draw.delete(oldDrawId)
-      draw.add({
-        type: 'Feature',
-        id: newId,
-        properties: {},
-        geometry: structuredClone(savedRecord.boundary.geometry),
-      })
-      draw.changeMode(DRAW_MODES.SIMPLE_SELECT, { featureIds: [newId] })
+    editingSavedIdRef.current = forestId
+    savedFeatureSnapshotRef.current = structuredClone(normalizedFeature)
+
+    metadataMapRef.current.set(forestId, {
+      id: forestId,
+      status: 'Editing boundary',
+      createdAt: savedRecord.created_at,
+      updatedAt: savedRecord.updated_at,
+    })
+    lastValidFeatureMapRef.current.set(forestId, structuredClone(normalizedFeature))
+
+    setSelectedDrawId(null)
+    setValidationError(null)
+
+    draw.delete(forestId)
+    draw.add(normalizedFeature)
+    draw.changeMode(DRAW_MODES.DIRECT_SELECT, { featureId: forestId })
+    setDrawMode(DRAW_MODES.DIRECT_SELECT)
+
+    const metrics = calculatePolygonMetrics(normalizedFeature)
+    const initialGeoJson = buildForestGeoJsonFeature(
+      normalizedFeature,
+      {
+        id: forestId,
+        status: 'Editing boundary',
+        createdAt: savedRecord.created_at,
+        updatedAt: savedRecord.updated_at,
+      },
+      metrics
+    )
+
+    return {
+      feature: initialGeoJson,
+      metrics,
+    }
+  }, [])
+
+  const endSavedForestEdit = useCallback((targetForestId) => {
+    const draw = drawRef.current
+    const activeId = targetForestId || editingSavedIdRef.current
+    editingSavedIdRef.current = null
+    savedFeatureSnapshotRef.current = null
+
+    if (activeId) {
+      metadataMapRef.current.delete(activeId)
+      lastValidFeatureMapRef.current.delete(activeId)
+      if (draw) {
+        draw.delete(activeId)
+      }
     }
 
-    setSelectedDrawId(newId)
-    setLocalPolygons((prev) =>
-      prev.map((item) => (item.drawId === oldDrawId ? persistedRecord : item))
-    )
+    if (draw) {
+      draw.changeMode(DRAW_MODES.SIMPLE_SELECT)
+    }
+    setDrawMode(DRAW_MODES.SIMPLE_SELECT)
+    setValidationError(null)
   }, [])
 
   const dismissError = useCallback(() => {
     setValidationError(null)
   }, [])
 
-  const selectedPolygon = useMemo(
-    () => polygons.find((item) => item.drawId === selectedDrawId) || null,
-    [polygons, selectedDrawId]
+  const selectedDraftPolygon = useMemo(
+    () => draftPolygons.find((item) => item.drawId === selectedDrawId) || null,
+    [draftPolygons, selectedDrawId]
   )
 
   return {
     drawMode,
-    polygons,
-    selectedPolygon,
+    draftPolygons,
+    selectedDraftPolygon,
     selectedDrawId,
     validationError,
     isDrawing: drawMode === DRAW_MODES.DRAW_POLYGON,
@@ -588,8 +540,9 @@ export function usePolygonDrawing({
     deleteSelected,
     clearAll,
     clearSelection,
-    selectPolygon,
     markPolygonRegistered,
+    beginSavedForestEdit,
+    endSavedForestEdit,
     dismissError,
   }
 }

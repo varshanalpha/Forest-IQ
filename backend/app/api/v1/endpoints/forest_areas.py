@@ -5,7 +5,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.schemas.forest_area import ForestAreaCreate, ForestAreaResponse
+from app.schemas.forest_area import (
+    ForestAreaCreate,
+    ForestAreaResponse,
+    ForestAreaUpdate,
+)
 from app.services.forest_area_service import ForestAreaService
 
 router = APIRouter()
@@ -42,6 +46,39 @@ def get_forest_areas(
     db: Session = Depends(get_db),
 ) -> list[ForestAreaResponse]:
     return ForestAreaService.list_forest_areas(db=db)
+
+
+@router.put(
+    "/forest-areas/{forest_id}",
+    response_model=ForestAreaResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Update a registered forest area boundary and metadata",
+    tags=["Forest Areas"],
+)
+def update_forest_area(
+    forest_id: uuid.UUID,
+    payload: ForestAreaUpdate,
+    db: Session = Depends(get_db),
+) -> ForestAreaResponse:
+    try:
+        updated = ForestAreaService.update_forest_area(
+            db=db,
+            forest_id=forest_id,
+            payload=payload,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Forest area '{forest_id}' was not found.",
+        )
+
+    return updated
 
 
 @router.delete(

@@ -1,9 +1,44 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
+
+const SAVED_SOURCE_ID = 'forest-iq-saved-polygons'
+const SAVED_FILL_LAYER_ID = 'forest-iq-saved-polygons-fill'
+const SAVED_LINE_LAYER_ID = 'forest-iq-saved-polygons-outline'
 
 const VERTEX_SOURCE_ID = 'forest-iq-selected-vertices'
 const VERTEX_LAYER_ID = 'forest-iq-selected-vertices-layer'
 
 const EMPTY_FEATURE_COLLECTION = { type: 'FeatureCollection', features: [] }
+
+function buildSavedFeatureCollection(
+  savedForests,
+  selectedSavedId,
+  hiddenSavedId
+) {
+  const features = []
+  for (const record of savedForests || []) {
+    if (
+      !record?.id ||
+      record.id === hiddenSavedId ||
+      record.boundary?.geometry?.type !== 'Polygon'
+    ) {
+      continue
+    }
+    features.push({
+      type: 'Feature',
+      id: record.id,
+      properties: {
+        id: record.id,
+        name: record.name || '',
+        isSelected: record.id === selectedSavedId,
+      },
+      geometry: record.boundary.geometry,
+    })
+  }
+  return {
+    type: 'FeatureCollection',
+    features,
+  }
+}
 
 function buildVertexFeatureCollection(selectedPolygon, isEditing) {
   if (!selectedPolygon || isEditing) {
@@ -27,16 +62,31 @@ function buildVertexFeatureCollection(selectedPolygon, isEditing) {
 }
 
 /**
- * Renders crisp white-with-forest-green vertex handles for the selected polygon
- * when in view/selection mode, re-attaching whenever the basemap style reloads.
+ * Renders:
+ * 1) Locked saved database forest polygons (non-draggable, non-editable in View Mode).
+ * 2) Non-interactive crisp white-with-forest-green vertex markers for the selected polygon
+ *    when not actively vertex-editing, re-attaching whenever the basemap style reloads.
  */
 export default function PolygonLayer({
   mapRef,
   isMapReady,
   styleVersion,
+  savedForests,
+  selectedSavedId,
+  hiddenSavedId,
   selectedPolygon,
   isEditing,
+  isInteractiveSelectionAllowed,
+  onSelectSavedPolygon,
 }) {
+  const selectionAllowedRef = useRef(isInteractiveSelectionAllowed)
+  const onSelectSavedRef = useRef(onSelectSavedPolygon)
+
+  useEffect(() => {
+    selectionAllowedRef.current = isInteractiveSelectionAllowed
+    onSelectSavedRef.current = onSelectSavedPolygon
+  }, [isInteractiveSelectionAllowed, onSelectSavedPolygon])
+
   useEffect(() => {
     const map = mapRef.current
     if (!map || !isMapReady || styleVersion === 0) {
@@ -44,6 +94,74 @@ export default function PolygonLayer({
     }
 
     try {
+      if (!map.getSource(SAVED_SOURCE_ID)) {
+        map.addSource(SAVED_SOURCE_ID, {
+          type: 'geojson',
+          data: EMPTY_FEATURE_COLLECTION,
+        })
+      }
+
+      const drawPolygonLayerExists = Boolean(map.getLayer('gl-draw-polygon-fill.cold') || map.getLayer('gl-draw-polygon-fill'))
+      const beforeDrawLayer = map.getLayer('gl-draw-polygon-fill')
+        ? 'gl-draw-polygon-fill'
+        : map.getLayer('gl-draw-polygon-fill.cold')
+          ? 'gl-draw-polygon-fill.cold'
+          : undefined
+
+      if (!map.getLayer(SAVED_FILL_LAYER_ID)) {
+        map.addLayer(
+          {
+            id: SAVED_FILL_LAYER_ID,
+            type: 'fill',
+            source: SAVED_SOURCE_ID,
+            paint: {
+              'fill-color': [
+                'case',
+                ['==', ['get', 'isSelected'], true],
+                '#4ADE80',
+                '#22C55E',
+              ],
+              'fill-opacity': [
+                'case',
+                ['==', ['get', 'isSelected'], true],
+                0.32,
+                0.18,
+              ],
+            },
+          },
+          drawPolygonLayerExists ? beforeDrawLayer : undefined
+        )
+      }
+
+      if (!map.getLayer(SAVED_LINE_LAYER_ID)) {
+        map.addLayer(
+          {
+            id: SAVED_LINE_LAYER_ID,
+            type: 'line',
+            source: SAVED_SOURCE_ID,
+            layout: {
+              'line-cap': 'round',
+              'line-join': 'round',
+            },
+            paint: {
+              'line-color': [
+                'case',
+                ['==', ['get', 'isSelected'], true],
+                '#5CE628',
+                '#22C55E',
+              ],
+              'line-width': [
+                'case',
+                ['==', ['get', 'isSelected'], true],
+                3.25,
+                2.25,
+              ],
+            },
+          },
+          drawPolygonLayerExists ? beforeDrawLayer : undefined
+        )
+      }
+
       if (!map.getSource(VERTEX_SOURCE_ID)) {
         map.addSource(VERTEX_SOURCE_ID, {
           type: 'geojson',
@@ -70,13 +188,50 @@ export default function PolygonLayer({
       return undefined
     }
 
+    const handleLayerClick = (event) => {
+      if (!selectionAllowedRef.current) return
+      const clickedFeature = event?.features?.[0]
+      const savedId = clickedFeature?.properties?.id
+      if (savedId) {
+        onSelectSavedRef.current?.(savedId)
+      }
+    }
+
+    const handleMouseEnter = () => {
+      if (!selectionAllowedRef.current) return
+      map.getCanvas().style.cursor = 'pointer'
+    }
+
+    const handleMouseLeave = () => {
+      if (map.getCanvas().style.cursor === 'pointer') {
+        map.getCanvas().style.cursor = ''
+      }
+    }
+
+    map.on('click', SAVED_FILL_LAYER_ID, handleLayerClick)
+    map.on('mouseenter', SAVED_FILL_LAYER_ID, handleMouseEnter)
+    map.on('mouseleave', SAVED_FILL_LAYER_ID, handleMouseLeave)
+
     return () => {
       try {
+        map.off('click', SAVED_FILL_LAYER_ID, handleLayerClick)
+        map.off('mouseenter', SAVED_FILL_LAYER_ID, handleMouseEnter)
+        map.off('mouseleave', SAVED_FILL_LAYER_ID, handleMouseLeave)
+
         if (map.getLayer(VERTEX_LAYER_ID)) {
           map.removeLayer(VERTEX_LAYER_ID)
         }
         if (map.getSource(VERTEX_SOURCE_ID)) {
           map.removeSource(VERTEX_SOURCE_ID)
+        }
+        if (map.getLayer(SAVED_LINE_LAYER_ID)) {
+          map.removeLayer(SAVED_LINE_LAYER_ID)
+        }
+        if (map.getLayer(SAVED_FILL_LAYER_ID)) {
+          map.removeLayer(SAVED_FILL_LAYER_ID)
+        }
+        if (map.getSource(SAVED_SOURCE_ID)) {
+          map.removeSource(SAVED_SOURCE_ID)
         }
       } catch {
         // Ignore teardown errors if map.remove() or setStyle() already disposed layers
@@ -89,9 +244,16 @@ export default function PolygonLayer({
     if (!map || !isMapReady) return
 
     try {
-      const source = map.getSource(VERTEX_SOURCE_ID)
-      if (source) {
-        source.setData(buildVertexFeatureCollection(selectedPolygon, isEditing))
+      const savedSource = map.getSource(SAVED_SOURCE_ID)
+      if (savedSource) {
+        savedSource.setData(
+          buildSavedFeatureCollection(savedForests, selectedSavedId, hiddenSavedId)
+        )
+      }
+
+      const vertexSource = map.getSource(VERTEX_SOURCE_ID)
+      if (vertexSource) {
+        vertexSource.setData(buildVertexFeatureCollection(selectedPolygon, isEditing))
       }
       if (map.getLayer(VERTEX_LAYER_ID)) {
         map.moveLayer(VERTEX_LAYER_ID)
@@ -99,7 +261,16 @@ export default function PolygonLayer({
     } catch {
       // Ignore while style transition is in flight
     }
-  }, [isEditing, isMapReady, mapRef, selectedPolygon, styleVersion])
+  }, [
+    hiddenSavedId,
+    isEditing,
+    isMapReady,
+    mapRef,
+    savedForests,
+    selectedPolygon,
+    selectedSavedId,
+    styleVersion,
+  ])
 
   return null
 }

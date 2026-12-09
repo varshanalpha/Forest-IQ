@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useForestAreas } from '../hooks/useForestAreas'
 import { registerForestArea } from '../services/forestAreaService'
 import { validatePolygonGeometry } from '../utils/geoUtils'
@@ -20,13 +20,18 @@ export function validateForestName(rawName) {
   return null
 }
 
-export function useForestRegistration({ markPolygonRegistered }) {
+export function useForestRegistration({
+  markPolygonRegistered,
+  onRegistrationSuccess,
+}) {
   const isSubmittingRef = useRef(false)
   const {
     registeredForests,
     isLoading: isLoadingSaved,
     loadError,
+    updatingIds,
     addRegisteredForest,
+    updateRegisteredForest,
   } = useForestAreas()
 
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -35,42 +40,24 @@ export function useForestRegistration({ markPolygonRegistered }) {
   const [touchedFields, setTouchedFields] = useState({ name: false })
   const [submitError, setSubmitError] = useState(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [localDraftDrawIds, setLocalDraftDrawIds] = useState(() => new Set())
   const [lastSubmittedRecord, setLastSubmittedRecord] = useState(null)
 
-  const registeredByDrawId = useMemo(() => {
-    const byId = {}
-    for (const record of registeredForests) {
-      if (record?.id && !localDraftDrawIds.has(record.id)) {
-        byId[record.id] = record
-      }
+  const openModal = useCallback((targetPolygon) => {
+    if (!targetPolygon) return
+
+    const validation = validatePolygonGeometry(targetPolygon.feature)
+    if (!validation.isValid) {
+      setSubmitError(validation.error)
+      return
     }
-    return byId
-  }, [localDraftDrawIds, registeredForests])
 
-  const openModal = useCallback(
-    (targetPolygon) => {
-      if (!targetPolygon) return
-
-      const validation = validatePolygonGeometry(targetPolygon.feature)
-      if (!validation.isValid) {
-        setSubmitError(validation.error)
-        return
-      }
-
-      if (registeredByDrawId[targetPolygon.drawId]) {
-        return
-      }
-
-      setFormValues({ name: '', description: '' })
-      setFieldErrors({ name: null })
-      setTouchedFields({ name: false })
-      setSubmitError(null)
-      setLastSubmittedRecord(null)
-      setIsModalOpen(true)
-    },
-    [registeredByDrawId]
-  )
+    setFormValues({ name: '', description: '' })
+    setFieldErrors({ name: null })
+    setTouchedFields({ name: false })
+    setSubmitError(null)
+    setLastSubmittedRecord(null)
+    setIsModalOpen(true)
+  }, [])
 
   const closeModal = useCallback(() => {
     if (isSubmittingRef.current) return
@@ -104,49 +91,6 @@ export function useForestRegistration({ markPolygonRegistered }) {
     [formValues.name]
   )
 
-  const handlePolygonUpdated = useCallback(
-    (drawId) => {
-      if (!drawId || !registeredByDrawId[drawId]) return
-
-      setLocalDraftDrawIds((prev) => {
-        if (prev.has(drawId)) return prev
-        const next = new Set(prev)
-        next.add(drawId)
-        return next
-      })
-    },
-    [registeredByDrawId]
-  )
-
-  const handlePolygonsDeleted = useCallback(
-    (deletedDrawIds) => {
-      const idSet = deletedDrawIds instanceof Set ? deletedDrawIds : new Set(deletedDrawIds)
-      if (idSet.size === 0) return
-
-      setLocalDraftDrawIds((prev) => {
-        const next = new Set(prev)
-        let changed = false
-        for (const drawId of idSet) {
-          if (registeredByDrawId[drawId] && !next.has(drawId)) {
-            next.add(drawId)
-            changed = true
-          }
-        }
-        return changed ? next : prev
-      })
-    },
-    [registeredByDrawId]
-  )
-
-  const handlePolygonsCleared = useCallback(() => {
-    setLocalDraftDrawIds(
-      new Set(registeredForests.map((record) => record?.id).filter(Boolean))
-    )
-    setIsModalOpen(false)
-    setLastSubmittedRecord(null)
-    setSubmitError(null)
-  }, [registeredForests])
-
   const submitRegistration = useCallback(
     async (targetPolygon) => {
       if (isSubmittingRef.current || lastSubmittedRecord) {
@@ -155,11 +99,6 @@ export function useForestRegistration({ markPolygonRegistered }) {
 
       if (!targetPolygon) {
         setSubmitError('No forest polygon boundary is currently selected.')
-        return false
-      }
-
-      if (registeredByDrawId[targetPolygon.drawId]) {
-        setSubmitError('This forest boundary has already been registered.')
         return false
       }
 
@@ -193,20 +132,16 @@ export function useForestRegistration({ markPolygonRegistered }) {
           boundary: targetPolygon.feature,
         })
 
-        setLocalDraftDrawIds((prev) => {
-          if (!prev.has(oldDrawId) && !prev.has(savedRecord.id)) return prev
-          const next = new Set(prev)
-          next.delete(oldDrawId)
-          next.delete(savedRecord.id)
-          return next
-        })
         addRegisteredForest(savedRecord)
         markPolygonRegistered?.(oldDrawId, savedRecord)
+        onRegistrationSuccess?.(savedRecord)
         setLastSubmittedRecord(savedRecord)
         return true
       } catch (err) {
         setSubmitError(
-          err?.message || 'Unable to register forest area. Please try again.'
+          err?.response?.data?.detail ||
+            err?.message ||
+            'Unable to register forest area. Please try again.'
         )
         return false
       } finally {
@@ -220,7 +155,7 @@ export function useForestRegistration({ markPolygonRegistered }) {
       formValues.name,
       lastSubmittedRecord,
       markPolygonRegistered,
-      registeredByDrawId,
+      onRegistrationSuccess,
     ]
   )
 
@@ -233,15 +168,13 @@ export function useForestRegistration({ markPolygonRegistered }) {
     isLoadingSaved,
     loadError,
     registeredForests,
-    registeredByDrawId,
+    updatingIds,
+    updateRegisteredForest,
     lastSubmittedRecord,
     openModal,
     closeModal,
     handleFieldChange,
     handleFieldBlur,
-    handlePolygonUpdated,
-    handlePolygonsDeleted,
-    handlePolygonsCleared,
     submitRegistration,
   }
 }

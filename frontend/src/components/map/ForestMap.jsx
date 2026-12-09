@@ -1,4 +1,4 @@
-import { AlertCircle, Loader2, X } from 'lucide-react'
+import { AlertCircle, Check, Loader2, Lock, Pencil, X } from 'lucide-react'
 import DrawingToolbar from './DrawingToolbar'
 import MapControls from './MapControls'
 import MapStyleSwitcher from './MapStyleSwitcher'
@@ -15,16 +15,23 @@ export default function ForestMap({
   drawMode,
   isDrawing,
   isEditing,
-  polygons,
+  savedForests,
+  selectedSavedId,
+  editingSavedForest,
+  isSavingEdit,
+  draftPolygons,
   selectedPolygon,
   validationError,
   onSelectStyle,
+  onSelectSavedPolygon,
   onStartDrawing,
   onStartEditing,
   onDeleteSelected,
   onClearAll,
   onExitDrawingMode,
   onToggleDrawingMode,
+  onSaveSavedEdit,
+  onCancelSavedEdit,
   onZoomIn,
   onZoomOut,
   onResetNorth,
@@ -34,6 +41,8 @@ export default function ForestMap({
   onDismissError,
 }) {
   const activeError = validationError || mapError
+  const isEditingSaved = Boolean(editingSavedForest)
+  const isViewingSaved = Boolean(selectedSavedId) && !isEditingSaved
 
   return (
     <div className="relative h-full min-h-[420px] w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-900 shadow-sm">
@@ -47,8 +56,13 @@ export default function ForestMap({
         mapRef={mapRef}
         isMapReady={isMapReady}
         styleVersion={styleVersion}
+        savedForests={savedForests}
+        selectedSavedId={selectedSavedId}
+        hiddenSavedId={editingSavedForest?.forestId || null}
         selectedPolygon={selectedPolygon}
-        isEditing={isEditing}
+        isEditing={isEditing || isEditingSaved}
+        isInteractiveSelectionAllowed={!isDrawing && !isEditingSaved}
+        onSelectSavedPolygon={onSelectSavedPolygon}
       />
 
       {isMapLoading && (
@@ -64,24 +78,83 @@ export default function ForestMap({
         </div>
       )}
 
-      {/* Top-left floating drawing toolbar */}
+      {/* Top-left floating mode toolbar */}
       <div className="pointer-events-none absolute top-3.5 right-14 left-3.5 z-10 flex flex-col items-start gap-2">
-        <div className="pointer-events-auto">
-          <DrawingToolbar
-            drawMode={drawMode}
-            isDrawing={isDrawing}
-            isEditing={isEditing}
-            hasPolygons={polygons.length > 0}
-            hasSelection={Boolean(selectedPolygon)}
-            onDrawPolygon={onStartDrawing}
-            onEditPolygon={onStartEditing}
-            onDeleteSelected={onDeleteSelected}
-            onClearAll={onClearAll}
-            onExitDrawingMode={onExitDrawingMode}
-          />
-        </div>
+        {isEditingSaved ? (
+          <div
+            role="toolbar"
+            aria-label="Saved forest area editing controls"
+            className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-white/95 p-1.5 shadow-md backdrop-blur-sm"
+          >
+            <div className="flex items-center gap-1.5 rounded-lg bg-[#EAF7EC] px-2.5 py-1 text-xs font-semibold text-[#15612B]">
+              <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="max-w-[180px] truncate">
+                Editing: {editingSavedForest.name || editingSavedForest.originalRecord?.name}
+              </span>
+            </div>
 
-        {(isDrawing || isEditing) && (
+            <button
+              type="button"
+              onClick={onSaveSavedEdit}
+              disabled={isSavingEdit}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#15612B] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#114e22] disabled:cursor-not-allowed disabled:opacity-65"
+            >
+              {isSavingEdit ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                <>
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Save Changes</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onCancelSavedEdit}
+              disabled={isSavingEdit}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Cancel</span>
+            </button>
+          </div>
+        ) : isViewingSaved ? (
+          <div
+            aria-label="Registered forest view mode indicator"
+            className="pointer-events-auto inline-flex items-center gap-2 rounded-xl border border-emerald-200/90 bg-white/95 px-3 py-1.5 text-xs font-semibold text-[#15612B] shadow-md backdrop-blur-sm"
+          >
+            <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>View Mode • Boundary locked</span>
+          </div>
+        ) : (
+          <div className="pointer-events-auto">
+            <DrawingToolbar
+              drawMode={drawMode}
+              isDrawing={isDrawing}
+              isEditing={isEditing}
+              hasPolygons={draftPolygons.length > 0}
+              hasSelection={Boolean(selectedPolygon)}
+              onDrawPolygon={onStartDrawing}
+              onEditPolygon={onStartEditing}
+              onDeleteSelected={onDeleteSelected}
+              onClearAll={onClearAll}
+              onExitDrawingMode={onExitDrawingMode}
+            />
+          </div>
+        )}
+
+        {isEditingSaved && (
+          <div className="pointer-events-auto rounded-lg border border-emerald-200 bg-white/95 px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm backdrop-blur-sm">
+            Drag white vertex handles to reshape, click lime midpoints to add vertices, or
+            select a vertex and press Delete to remove.
+          </div>
+        )}
+
+        {!isEditingSaved && !isViewingSaved && (isDrawing || isEditing) && (
           <div className="pointer-events-auto rounded-lg border border-emerald-200 bg-white/95 px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm backdrop-blur-sm">
             {isDrawing
               ? 'Click on the map to place polygon vertices. Double-click or click the first vertex to finish.'
@@ -113,6 +186,8 @@ export default function ForestMap({
         <MapControls
           isDrawing={isDrawing}
           hasSelection={Boolean(selectedPolygon)}
+          showDrawingToggle={!isViewingSaved && !isEditingSaved}
+          canClearSelection={!isEditingSaved}
           onToggleDrawingMode={onToggleDrawingMode}
           onZoomIn={onZoomIn}
           onZoomOut={onZoomOut}
