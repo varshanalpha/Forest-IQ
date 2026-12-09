@@ -1,9 +1,12 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
-import { generateForestUuid } from '../utils/geoJsonUtils'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  fetchForestAreas,
+  registerForestArea,
+} from '../services/forestAreaService'
 import { validatePolygonGeometry } from '../utils/geoUtils'
 
 const MIN_NAME_LENGTH = 2
-const MAX_NAME_LENGTH = 120
+const MAX_NAME_LENGTH = 150
 
 export function validateForestName(rawName) {
   const trimmed = (rawName || '').trim()
@@ -19,11 +22,10 @@ export function validateForestName(rawName) {
   return null
 }
 
-export function useForestRegistration({ selectedPolygon, markPolygonRegistered }) {
+export function useForestRegistration({ markPolygonRegistered }) {
   const isSubmittingRef = useRef(false)
 
   const [isModalOpen, setIsModalOpen] = useState(false)
-  const [draftForestId, setDraftForestId] = useState('')
   const [formValues, setFormValues] = useState({ name: '', description: '' })
   const [fieldErrors, setFieldErrors] = useState({ name: null })
   const [touchedFields, setTouchedFields] = useState({ name: false })
@@ -32,33 +34,66 @@ export function useForestRegistration({ selectedPolygon, markPolygonRegistered }
   const [registeredForests, setRegisteredForests] = useState([])
   const [registeredByDrawId, setRegisteredByDrawId] = useState({})
   const [lastSubmittedRecord, setLastSubmittedRecord] = useState(null)
+  const [isLoadingSaved, setIsLoadingSaved] = useState(true)
+  const [loadError, setLoadError] = useState(null)
 
-  const selectedRegisteredRecord = useMemo(() => {
-    if (!selectedPolygon?.drawId) return null
-    return registeredByDrawId[selectedPolygon.drawId] || null
-  }, [registeredByDrawId, selectedPolygon])
+  useEffect(() => {
+    const controller = new AbortController()
 
-  const openModal = useCallback(() => {
-    if (!selectedPolygon) return
+    fetchForestAreas(controller.signal)
+      .then((records) => {
+        if (controller.signal.aborted) return
 
-    const validation = validatePolygonGeometry(selectedPolygon.feature)
-    if (!validation.isValid) {
-      setSubmitError(validation.error)
-      return
+        const byId = {}
+        for (const record of records) {
+          if (record?.id) {
+            byId[record.id] = record
+          }
+        }
+        setRegisteredForests(records)
+        setRegisteredByDrawId(byId)
+        setLoadError(null)
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || err?.name === 'CanceledError') return
+        setLoadError(
+          err?.message || 'Unable to load saved forest areas from the server.'
+        )
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoadingSaved(false)
+        }
+      })
+
+    return () => {
+      controller.abort()
     }
+  }, [])
 
-    if (registeredByDrawId[selectedPolygon.drawId]) {
-      return
-    }
+  const openModal = useCallback(
+    (targetPolygon) => {
+      if (!targetPolygon) return
 
-    setDraftForestId(generateForestUuid())
-    setFormValues({ name: '', description: '' })
-    setFieldErrors({ name: null })
-    setTouchedFields({ name: false })
-    setSubmitError(null)
-    setLastSubmittedRecord(null)
-    setIsModalOpen(true)
-  }, [registeredByDrawId, selectedPolygon])
+      const validation = validatePolygonGeometry(targetPolygon.feature)
+      if (!validation.isValid) {
+        setSubmitError(validation.error)
+        return
+      }
+
+      if (registeredByDrawId[targetPolygon.drawId]) {
+        return
+      }
+
+      setFormValues({ name: '', description: '' })
+      setFieldErrors({ name: null })
+      setTouchedFields({ name: false })
+      setSubmitError(null)
+      setLastSubmittedRecord(null)
+      setIsModalOpen(true)
+    },
+    [registeredByDrawId]
+  )
 
   const closeModal = useCallback(() => {
     if (isSubmittingRef.current) return
@@ -92,10 +127,6 @@ export function useForestRegistration({ selectedPolygon, markPolygonRegistered }
     [formValues.name]
   )
 
-  /**
-   * When a registered polygon's geometry is edited on the map, invalidate its
-   * stale registration record so it transitions cleanly back to Draft status.
-   */
   const handlePolygonUpdated = useCallback(
     (drawId) => {
       if (!drawId) return
@@ -115,9 +146,6 @@ export function useForestRegistration({ selectedPolygon, markPolygonRegistered }
     [registeredByDrawId]
   )
 
-  /**
-   * Remove registration records associated with deleted map polygons.
-   */
   const handlePolygonsDeleted = useCallback(
     (deletedDrawIds) => {
       const idSet = deletedDrawIds instanceof Set ? deletedDrawIds : new Set(deletedDrawIds)
@@ -147,9 +175,6 @@ export function useForestRegistration({ selectedPolygon, markPolygonRegistered }
     [registeredByDrawId]
   )
 
-  /**
-   * Clear all session registration records when all polygons are cleared from the map.
-   */
   const handlePolygonsCleared = useCallback(() => {
     setRegisteredByDrawId({})
     setRegisteredForests([])
@@ -158,110 +183,89 @@ export function useForestRegistration({ selectedPolygon, markPolygonRegistered }
     setSubmitError(null)
   }, [])
 
-  const submitRegistration = useCallback(async () => {
-    if (isSubmittingRef.current || lastSubmittedRecord) {
-      return false
-    }
-
-    if (!selectedPolygon) {
-      setSubmitError('No forest polygon boundary is currently selected.')
-      return false
-    }
-
-    if (registeredByDrawId[selectedPolygon.drawId]) {
-      setSubmitError('This forest boundary has already been registered.')
-      return false
-    }
-
-    const geometryValidation = validatePolygonGeometry(selectedPolygon.feature)
-    if (!geometryValidation.isValid) {
-      setSubmitError(geometryValidation.error)
-      return false
-    }
-
-    const nameError = validateForestName(formValues.name)
-    setTouchedFields({ name: true })
-    setFieldErrors({ name: nameError })
-
-    if (nameError) {
-      setSubmitError('Please fix the highlighted form error before saving.')
-      return false
-    }
-
-    isSubmittingRef.current = true
-    setIsSubmitting(true)
-    setSubmitError(null)
-
-    try {
-      await new Promise((resolve) => window.setTimeout(resolve, 220))
-
-      const trimmedName = formValues.name.trim()
-      const trimmedDescription = formValues.description.trim()
-      const createdAt = new Date().toISOString()
-      const forestId = draftForestId || generateForestUuid()
-
-      const record = {
-        id: forestId,
-        name: trimmedName,
-        description: trimmedDescription,
-        boundary: {
-          type: 'Feature',
-          geometry: structuredClone(selectedPolygon.feature.geometry),
-          properties: {
-            ...selectedPolygon.feature.properties,
-            forest_id: forestId,
-            name: trimmedName,
-            description: trimmedDescription,
-            boundary_status: 'registered',
-            created_at: createdAt,
-          },
-        },
-        area_hectares: Number(selectedPolygon.metrics.areaHectares.toFixed(4)),
-        area_sq_km: Number(selectedPolygon.metrics.areaSqKm.toFixed(6)),
-        centroid: {
-          longitude: Number(selectedPolygon.metrics.centroid.lng.toFixed(6)),
-          latitude: Number(selectedPolygon.metrics.centroid.lat.toFixed(6)),
-        },
-        vertex_count: selectedPolygon.metrics.vertexCount,
-        boundary_status: 'registered',
-        created_at: createdAt,
+  const submitRegistration = useCallback(
+    async (targetPolygon) => {
+      if (isSubmittingRef.current || lastSubmittedRecord) {
+        return false
       }
 
-      setRegisteredForests((prev) => [...prev, record])
-      setRegisteredByDrawId((prev) => ({
-        ...prev,
-        [selectedPolygon.drawId]: record,
-      }))
-      markPolygonRegistered?.(selectedPolygon.drawId, record)
-      setLastSubmittedRecord(record)
-      return true
-    } catch {
-      setSubmitError('Unable to register forest area. Please try again.')
-      return false
-    } finally {
-      isSubmittingRef.current = false
-      setIsSubmitting(false)
-    }
-  }, [
-    draftForestId,
-    formValues.description,
-    formValues.name,
-    lastSubmittedRecord,
-    markPolygonRegistered,
-    registeredByDrawId,
-    selectedPolygon,
-  ])
+      if (!targetPolygon) {
+        setSubmitError('No forest polygon boundary is currently selected.')
+        return false
+      }
+
+      if (registeredByDrawId[targetPolygon.drawId]) {
+        setSubmitError('This forest boundary has already been registered.')
+        return false
+      }
+
+      const geometryValidation = validatePolygonGeometry(targetPolygon.feature)
+      if (!geometryValidation.isValid) {
+        setSubmitError(geometryValidation.error)
+        return false
+      }
+
+      const nameError = validateForestName(formValues.name)
+      setTouchedFields({ name: true })
+      setFieldErrors({ name: nameError })
+
+      if (nameError) {
+        setSubmitError('Please fix the highlighted form error before saving.')
+        return false
+      }
+
+      isSubmittingRef.current = true
+      setIsSubmitting(true)
+      setSubmitError(null)
+
+      try {
+        const trimmedName = formValues.name.trim()
+        const trimmedDescription = formValues.description.trim()
+        const oldDrawId = targetPolygon.drawId
+
+        const savedRecord = await registerForestArea({
+          name: trimmedName,
+          description: trimmedDescription || null,
+          boundary: targetPolygon.feature,
+        })
+
+        setRegisteredForests((prev) => [savedRecord, ...prev])
+        setRegisteredByDrawId((prev) => ({
+          ...prev,
+          [savedRecord.id]: savedRecord,
+        }))
+        markPolygonRegistered?.(oldDrawId, savedRecord)
+        setLastSubmittedRecord(savedRecord)
+        return true
+      } catch (err) {
+        setSubmitError(
+          err?.message || 'Unable to register forest area. Please try again.'
+        )
+        return false
+      } finally {
+        isSubmittingRef.current = false
+        setIsSubmitting(false)
+      }
+    },
+    [
+      formValues.description,
+      formValues.name,
+      lastSubmittedRecord,
+      markPolygonRegistered,
+      registeredByDrawId,
+    ]
+  )
 
   return {
     isModalOpen,
-    draftForestId,
     formValues,
     fieldErrors,
     submitError,
     isSubmitting,
+    isLoadingSaved,
+    loadError,
     registeredForests,
     registeredByDrawId,
-    selectedRegisteredRecord,
     lastSubmittedRecord,
     openModal,
     closeModal,

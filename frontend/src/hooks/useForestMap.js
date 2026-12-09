@@ -221,6 +221,39 @@ export function useForestMap() {
     })
   }, [])
 
+  const fitPolygonBounds = useCallback((feature) => {
+    const map = mapRef.current
+    const ring = feature?.geometry?.coordinates?.[0]
+    if (!map || !Array.isArray(ring) || ring.length === 0) return
+
+    let minLng = Infinity
+    let minLat = Infinity
+    let maxLng = -Infinity
+    let maxLat = -Infinity
+
+    for (const [lng, lat] of ring) {
+      if (lng < minLng) minLng = lng
+      if (lat < minLat) minLat = lat
+      if (lng > maxLng) maxLng = lng
+      if (lat > maxLat) maxLat = lat
+    }
+
+    if (
+      Number.isFinite(minLng) &&
+      Number.isFinite(minLat) &&
+      Number.isFinite(maxLng) &&
+      Number.isFinite(maxLat)
+    ) {
+      map.fitBounds(
+        [
+          [minLng, minLat],
+          [maxLng, maxLat],
+        ],
+        { padding: 80, maxZoom: 15, duration: 800 }
+      )
+    }
+  }, [])
+
   const dismissMapError = useCallback(() => {
     setMapError(null)
   }, [])
@@ -240,6 +273,7 @@ export function useForestMap() {
     resetView,
     centerOnCurrentLocation,
     flyToLocation,
+    fitPolygonBounds,
     dismissMapError,
   }
 }

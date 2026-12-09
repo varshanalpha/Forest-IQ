@@ -19,7 +19,6 @@ const FOCUSABLE_SELECTOR =
 export default function ForestRegistrationModal({
   isOpen,
   selectedPolygon,
-  draftForestId,
   formValues,
   fieldErrors,
   submitError,
@@ -172,8 +171,8 @@ export default function ForestRegistrationModal({
               Forest Area Registered Successfully
             </h2>
             <p className="mt-1 text-sm text-slate-500">
-              The boundary has been recorded in session state and remains active on the
-              map.
+              The forest boundary has been persisted to PostgreSQL/PostGIS and remains
+              active on the map.
             </p>
 
             <dl className="mt-5 divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/70 px-4">
@@ -324,9 +323,9 @@ export default function ForestRegistrationModal({
 
                 <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-2.5 text-xs sm:grid-cols-2">
                   <div className="sm:col-span-2">
-                    <dt className="text-slate-500">Generated Forest ID</dt>
-                    <dd className="mt-0.5 truncate font-mono text-[11px] font-semibold text-slate-800">
-                      {draftForestId}
+                    <dt className="text-slate-500">Forest ID</dt>
+                    <dd className="mt-0.5 text-[11px] font-medium text-slate-600 italic">
+                      Assigned by database on save
                     </dd>
                   </div>
 

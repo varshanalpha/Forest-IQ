@@ -1,8 +1,10 @@
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from geoalchemy2 import alembic_helpers
+from sqlalchemy import engine_from_config, pool, text
 
+import app.models  # noqa: F401 - register ORM models on Base.metadata
 from app.core.config import get_settings
 from app.core.database import Base
 
@@ -32,7 +34,7 @@ POSTGIS_SYSTEM_TABLES = {
 def include_object(object, name, type_, reflected, compare_to):
     if type_ == "table" and name in POSTGIS_SYSTEM_TABLES:
         return False
-    return True
+    return alembic_helpers.include_object(object, name, type_, reflected, compare_to)
 
 
 def run_migrations_offline() -> None:
@@ -44,6 +46,8 @@ def run_migrations_offline() -> None:
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
         include_object=include_object,
+        render_item=alembic_helpers.render_item,
+        process_revision_directives=alembic_helpers.writer,
     )
 
     with context.begin_transaction():
@@ -59,10 +63,14 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        connection.execute(text("SET search_path TO public"))
+        connection.commit()
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
             include_object=include_object,
+            render_item=alembic_helpers.render_item,
+            process_revision_directives=alembic_helpers.writer,
         )
 
         with context.begin_transaction():

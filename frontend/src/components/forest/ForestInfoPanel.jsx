@@ -24,6 +24,8 @@ export default function ForestInfoPanel({
   registeredByDrawId,
   selectedRegisteredRecord,
   isEditing,
+  isLoadingSaved,
+  loadError,
   isMobileOpen,
   onCloseMobile,
   onSelectPolygon,
@@ -63,7 +65,22 @@ export default function ForestInfoPanel({
         </button>
       </div>
 
-      {polygons.length > 1 && (
+      {isLoadingSaved && (
+        <p className="mt-3 text-xs text-slate-500">
+          Loading saved forest boundaries...
+        </p>
+      )}
+
+      {loadError && (
+        <div
+          role="alert"
+          className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+        >
+          {loadError}
+        </div>
+      )}
+
+      {polygons.length > 0 && (
         <div className="mt-3.5">
           <p className="mb-1.5 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
             Defined Boundaries ({polygons.length})
@@ -71,22 +88,24 @@ export default function ForestInfoPanel({
           <div className="flex flex-wrap gap-1.5">
             {polygons.map((item) => {
               const active = selectedPolygon?.drawId === item.drawId
-              const itemRegistered = Boolean(registeredByDrawId?.[item.drawId])
+              const registered = registeredByDrawId?.[item.drawId]
               return (
                 <button
                   key={item.drawId}
                   type="button"
                   onClick={() => onSelectPolygon(item.drawId)}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-mono font-medium transition ${
+                  className={`inline-flex max-w-full items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
                     active
                       ? 'border-emerald-300 bg-[#EAF7EC] text-[#15612B]'
                       : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
                   }`}
                 >
-                  {itemRegistered && (
-                    <CheckCircle2 className="h-3 w-3 text-[#15612B]" aria-hidden="true" />
+                  {registered && (
+                    <CheckCircle2 className="h-3 w-3 shrink-0 text-[#15612B]" aria-hidden="true" />
                   )}
-                  <span>{item.id}</span>
+                  <span className={registered ? 'truncate' : 'font-mono'}>
+                    {registered ? registered.name : item.id}
+                  </span>
                 </button>
               )
             })}

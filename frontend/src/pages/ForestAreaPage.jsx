@@ -14,6 +14,7 @@ export default function ForestAreaPage() {
 
   const infoPanelRef = useRef(null)
   const registrationCallbacksRef = useRef({})
+  const markPolygonRegisteredRef = useRef(null)
 
   const {
     containerRef,
@@ -30,6 +31,7 @@ export default function ForestAreaPage() {
     resetView,
     centerOnCurrentLocation,
     flyToLocation,
+    fitPolygonBounds,
     dismissMapError,
   } = useForestMap()
 
@@ -44,6 +46,33 @@ export default function ForestAreaPage() {
   const handlePolygonsClearedProxy = useCallback(() => {
     registrationCallbacksRef.current.onPolygonsCleared?.()
   }, [])
+
+  const markPolygonRegisteredProxy = useCallback((oldDrawId, savedRecord) => {
+    markPolygonRegisteredRef.current?.(oldDrawId, savedRecord)
+  }, [])
+
+  const {
+    isModalOpen,
+    formValues,
+    fieldErrors,
+    submitError,
+    isSubmitting,
+    isLoadingSaved,
+    loadError,
+    registeredForests,
+    registeredByDrawId,
+    lastSubmittedRecord,
+    openModal: openRegistrationModal,
+    closeModal,
+    handleFieldChange,
+    handleFieldBlur,
+    handlePolygonUpdated,
+    handlePolygonsDeleted,
+    handlePolygonsCleared,
+    submitRegistration: submitRegistrationInternal,
+  } = useForestRegistration({
+    markPolygonRegistered: markPolygonRegisteredProxy,
+  })
 
   const {
     drawMode,
@@ -67,33 +96,15 @@ export default function ForestAreaPage() {
   } = usePolygonDrawing({
     mapRef,
     isMapReady,
+    savedRecords: registeredForests,
     onPolygonUpdated: handlePolygonUpdatedProxy,
     onPolygonsDeleted: handlePolygonsDeletedProxy,
     onPolygonsCleared: handlePolygonsClearedProxy,
   })
 
-  const {
-    isModalOpen,
-    draftForestId,
-    formValues,
-    fieldErrors,
-    submitError,
-    isSubmitting,
-    registeredByDrawId,
-    selectedRegisteredRecord,
-    lastSubmittedRecord,
-    openModal,
-    closeModal,
-    handleFieldChange,
-    handleFieldBlur,
-    handlePolygonUpdated,
-    handlePolygonsDeleted,
-    handlePolygonsCleared,
-    submitRegistration,
-  } = useForestRegistration({
-    selectedPolygon,
-    markPolygonRegistered,
-  })
+  useEffect(() => {
+    markPolygonRegisteredRef.current = markPolygonRegistered
+  }, [markPolygonRegistered])
 
   useEffect(() => {
     registrationCallbacksRef.current = {
@@ -103,6 +114,20 @@ export default function ForestAreaPage() {
     }
   }, [handlePolygonUpdated, handlePolygonsDeleted, handlePolygonsCleared])
 
+  const selectedRegisteredRecord = selectedPolygon?.drawId
+    ? registeredByDrawId[selectedPolygon.drawId] || null
+    : null
+
+  const openModal = useCallback(() => {
+    if (!selectedPolygon) return
+    openRegistrationModal(selectedPolygon)
+  }, [openRegistrationModal, selectedPolygon])
+
+  const submitRegistration = useCallback(
+    () => submitRegistrationInternal(selectedPolygon),
+    [selectedPolygon, submitRegistrationInternal]
+  )
+
   const handleSelectStyle = useCallback(
     (nextStyleId) => {
       changeMapStyle(nextStyleId, {
@@ -111,6 +136,17 @@ export default function ForestAreaPage() {
       })
     },
     [changeMapStyle, prepareForStyleChange, restoreAfterStyleChange]
+  )
+
+  const handleSelectBoundary = useCallback(
+    (drawId) => {
+      selectPolygon(drawId)
+      const target = polygons.find((item) => item.drawId === drawId)
+      if (target?.feature) {
+        fitPolygonBounds(target.feature)
+      }
+    },
+    [fitPolygonBounds, polygons, selectPolygon]
   )
 
   const handleDismissError = useCallback(() => {
@@ -172,9 +208,11 @@ export default function ForestAreaPage() {
             registeredByDrawId={registeredByDrawId}
             selectedRegisteredRecord={selectedRegisteredRecord}
             isEditing={isEditing}
+            isLoadingSaved={isLoadingSaved}
+            loadError={loadError}
             isMobileOpen={isInfoPanelOpen}
             onCloseMobile={() => setIsInfoPanelOpen(false)}
-            onSelectPolygon={selectPolygon}
+            onSelectPolygon={handleSelectBoundary}
             onStartDrawing={startDrawing}
             onOpenRegistration={openModal}
           />
@@ -184,7 +222,6 @@ export default function ForestAreaPage() {
       <ForestRegistrationModal
         isOpen={isModalOpen}
         selectedPolygon={selectedPolygon}
-        draftForestId={draftForestId}
         formValues={formValues}
         fieldErrors={fieldErrors}
         submitError={submitError}
