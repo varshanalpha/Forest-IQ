@@ -20,9 +20,9 @@ SQ_METERS_PER_SQ_KM = Decimal("1000000")
 @dataclass(frozen=True)
 class ForestAreaRecordRow:
     model: ForestArea
-    boundary_geometry: dict[str, Any]
-    centroid_longitude: float
-    centroid_latitude: float
+    boundary_geometry: dict[str, Any] | None
+    centroid_longitude: float | None
+    centroid_latitude: float | None
 
 
 class ForestAreaRepository:
@@ -135,6 +135,40 @@ class ForestAreaRepository:
             )
             for row in rows
         ]
+
+    @staticmethod
+    def get_by_id(db: Session, forest_id: uuid.UUID) -> ForestAreaRecordRow | None:
+        """Retrieve a single registered forest area with WGS84 boundary GeoJSON."""
+        row = db.execute(
+            select(
+                ForestArea,
+                func.ST_AsGeoJSON(func.ST_Transform(ForestArea.boundary, 4326)).label(
+                    "boundary_geojson"
+                ),
+                func.ST_X(func.ST_Transform(ForestArea.centroid, 4326)).label(
+                    "centroid_lng"
+                ),
+                func.ST_Y(func.ST_Transform(ForestArea.centroid, 4326)).label(
+                    "centroid_lat"
+                ),
+            ).where(ForestArea.id == forest_id)
+        ).one_or_none()
+
+        if row is None:
+            return None
+
+        return ForestAreaRecordRow(
+            model=row.ForestArea,
+            boundary_geometry=(
+                json.loads(row.boundary_geojson) if row.boundary_geojson else None
+            ),
+            centroid_longitude=(
+                float(row.centroid_lng) if row.centroid_lng is not None else None
+            ),
+            centroid_latitude=(
+                float(row.centroid_lat) if row.centroid_lat is not None else None
+            ),
+        )
 
     @staticmethod
     def delete_by_id(db: Session, forest_id: uuid.UUID) -> bool:

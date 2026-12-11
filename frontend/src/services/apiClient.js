@@ -12,6 +12,10 @@ const apiClient = axios.create({
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
+    if (axios.isCancel(error)) {
+      return Promise.reject(error)
+    }
+
     const message =
       error.response?.data?.detail ||
       error.response?.data?.message ||

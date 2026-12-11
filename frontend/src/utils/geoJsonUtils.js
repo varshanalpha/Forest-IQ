@@ -92,3 +92,38 @@ export function formatGeoJsonString(feature) {
   if (!feature) return ''
   return JSON.stringify(feature, null, 2)
 }
+
+/**
+ * Compute [[minLng, minLat], [maxLng, maxLat]] bounding box for a GeoJSON Polygon feature.
+ */
+export function getPolygonBounds(feature) {
+  const ring = feature?.geometry?.coordinates?.[0]
+  if (!Array.isArray(ring) || ring.length === 0) return null
+
+  let minLng = Infinity
+  let minLat = Infinity
+  let maxLng = -Infinity
+  let maxLat = -Infinity
+
+  for (const [lng, lat] of ring) {
+    if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue
+    if (lng < minLng) minLng = lng
+    if (lat < minLat) minLat = lat
+    if (lng > maxLng) maxLng = lng
+    if (lat > maxLat) maxLat = lat
+  }
+
+  if (
+    !Number.isFinite(minLng) ||
+    !Number.isFinite(minLat) ||
+    !Number.isFinite(maxLng) ||
+    !Number.isFinite(maxLat)
+  ) {
+    return null
+  }
+
+  return [
+    [minLng, minLat],
+    [maxLng, maxLat],
+  ]
+}

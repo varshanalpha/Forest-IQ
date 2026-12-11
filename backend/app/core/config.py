@@ -29,6 +29,12 @@ class Settings(BaseSettings):
         default=None,
         description="Google Cloud Project ID registered with Google Earth Engine",
     )
+    EE_REQUEST_TIMEOUT_SECONDS: float = Field(
+        default=30.0,
+        ge=1.0,
+        le=120.0,
+        description="Timeout in seconds for synchronous Google Earth Engine metadata requests",
+    )
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

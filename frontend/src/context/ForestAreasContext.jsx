@@ -57,41 +57,48 @@ export function ForestAreasProvider({ children }) {
     }
   }, [])
 
-  useEffect(() => {
-    const controller = new AbortController()
-    activeFetchControllerRef.current = controller
-
-    fetchForestAreas(controller.signal)
+  const syncForestAreas = useCallback((signal) => {
+    return fetchForestAreas(signal)
       .then((data) => {
-        if (!controller.signal.aborted) {
+        if (!signal?.aborted) {
           setRegisteredForests(data)
           setLoadError(null)
         }
+        return data
       })
       .catch((err) => {
         if (
-          controller.signal.aborted ||
+          signal?.aborted ||
           err?.name === 'CanceledError' ||
+          err?.code === 'ERR_CANCELED' ||
           err?.name === 'AbortError'
         ) {
-          return
+          return null
         }
         setLoadError(
           err?.response?.data?.detail ||
             err?.message ||
             'Unable to load registered forest areas from the server.'
         )
+        return null
       })
       .finally(() => {
-        if (!controller.signal.aborted) {
+        if (!signal?.aborted) {
           setIsLoading(false)
         }
       })
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    activeFetchControllerRef.current = controller
+
+    syncForestAreas(controller.signal)
 
     return () => {
       controller.abort()
     }
-  }, [])
+  }, [syncForestAreas])
 
   const addRegisteredForest = useCallback((savedRecord) => {
     if (!savedRecord?.id) return
@@ -162,6 +169,7 @@ export function ForestAreasProvider({ children }) {
         deletingIds,
         updatingIds,
         refreshForestAreas,
+        syncForestAreas,
         addRegisteredForest,
         updateRegisteredForest,
         removeRegisteredForest,

@@ -18,7 +18,14 @@ const NAV_ITEMS = [
     matchPaths: ['/registered-areas'],
     implemented: true,
   },
-  { id: 'analysis', label: 'Analysis', icon: BarChart2, implemented: false },
+  {
+    id: 'analysis',
+    label: 'Analysis',
+    icon: BarChart2,
+    to: '/analysis',
+    matchPrefix: '/analysis',
+    implemented: true,
+  },
   { id: 'reports', label: 'Reports', icon: FileText, implemented: false },
   { id: 'settings', label: 'Settings', icon: Settings, implemented: false },
 ]
@@ -81,7 +88,12 @@ export default function Sidebar({ isOpen, onClose }) {
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon
               if (item.implemented) {
-                const isActive = item.matchPaths.includes(pathname)
+                const isActive = item.matchPaths
+                  ? item.matchPaths.includes(pathname)
+                  : item.matchPrefix
+                    ? pathname === item.matchPrefix ||
+                      pathname.startsWith(`${item.matchPrefix}/`)
+                    : false
                 return (
                   <NavLink
                     key={item.id}
