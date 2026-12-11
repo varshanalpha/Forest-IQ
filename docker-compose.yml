@@ -12,11 +12,7 @@ services:
     volumes:
       - forest_iq_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          "pg_isready -U ${POSTGRES_USER:?POSTGRES_USER must be set in root .env} -d ${POSTGRES_DB:-forest_iq}",
-        ]
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:?POSTGRES_USER must be set in root .env} -d ${POSTGRES_DB:-forest_iq}" ]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -37,11 +33,14 @@ services:
       DEBUG: ${DEBUG:-true}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@database:5432/${POSTGRES_DB:-forest_iq}
       CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS must be set in root .env}
+      EE_PROJECT_ID: ${EE_PROJECT_ID:?EE_PROJECT_ID must be set in root .env}
+
     ports:
       - "8000:8000"
     volumes:
       - ./backend:/app
       - /app/.venv
+      - ${HOME}/.config/earthengine:/root/.config/earthengine:ro
 
   frontend:
     build:

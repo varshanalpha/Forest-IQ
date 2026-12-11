@@ -5,6 +5,11 @@
 !frontend/.env.example
 !backend/.env.example
 
+# Google Earth Engine & Cloud credentials
+.config/earthengine/
+earthengine/
+credentials
+
 # OS & Editor artifacts
 .DS_Store
 .idea/

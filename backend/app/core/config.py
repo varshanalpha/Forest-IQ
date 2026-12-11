@@ -25,6 +25,10 @@ class Settings(BaseSettings):
         description="PostgreSQL SQLAlchemy connection string (e.g. postgresql+psycopg://user:pass@host:5432/forest_iq)",
     )
     CORS_ORIGINS: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    EE_PROJECT_ID: str | None = Field(
+        default=None,
+        description="Google Cloud Project ID registered with Google Earth Engine",
+    )
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

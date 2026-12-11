@@ -15,6 +15,11 @@ env/
 .env.*
 !.env.example
 
+# Google Earth Engine credentials
+.config/earthengine/
+earthengine/
+credentials
+
 # Logs & OS artifacts
 *.log
 .DS_Store
